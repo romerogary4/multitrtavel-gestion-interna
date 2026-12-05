@@ -1,6 +1,7 @@
 import {
   pgTable, text, timestamp, boolean, pgEnum,
   uuid, integer, decimal, json,
+  date, jsonb, index, uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 // ─── Enums ───────────────────────────────────────────────────────────────────
@@ -277,6 +278,13 @@ export const tipoNotificacionEnum = pgEnum("tipo_notificacion", [
   "cuadre_pendiente",
   "doc_nueva_solicitud",
   "doc_estado_cambiado",
+  "asistencia_ausencia_solicitada",
+  "asistencia_ausencia_resuelta",
+  "asistencia_correccion_solicitada",
+  "asistencia_correccion_resuelta",
+  "asistencia_dispositivo_pendiente",
+  "asistencia_recordatorio",
+  "asistencia_salida_olvidada",
 ]);
 
 export const notificacion = pgTable("notificacion", {
@@ -392,3 +400,257 @@ export const validacionVuelos = pgTable("validacion_vuelos", {
 });
 
 export type ValidacionVuelos = typeof validacionVuelos.$inferSelect;
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CONTROL DE ASISTENCIA
+// Todas las fechas y horas usan timestamptz (instante absoluto). La zona
+// horaria de negocio es Europe/Madrid y se aplica solo al calcular o mostrar.
+// asistencia_fichaje y asistencia_auditoria son de solo escritura: un trigger
+// de PostgreSQL bloquea UPDATE, DELETE y TRUNCATE (ver scripts/migrate-asistencia.ts).
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export const asistenciaTipoJornadaEnum = pgEnum("asistencia_tipo_jornada", ["fija", "turnos", "flexible"]);
+export const asistenciaTipoEventoEnum = pgEnum("asistencia_tipo_evento", ["entrada", "salida", "pausa_inicio", "pausa_fin"]);
+export const asistenciaOrigenEnum = pgEnum("asistencia_origen", ["qr", "correccion"]);
+export const asistenciaTipoDispositivoEnum = pgEnum("asistencia_tipo_dispositivo", ["personal", "asignado"]);
+export const asistenciaEstadoDispositivoEnum = pgEnum("asistencia_estado_dispositivo", ["pendiente", "aprobado", "revocado"]);
+export const asistenciaTipoAusenciaEnum = pgEnum("asistencia_tipo_ausencia", [
+  "vacaciones", "baja_medica", "permiso_retribuido", "falta_justificada", "falta_injustificada",
+]);
+export const asistenciaEstadoSolicitudEnum = pgEnum("asistencia_estado_solicitud", [
+  "pendiente", "aprobada", "rechazada", "cancelada",
+]);
+export const asistenciaAmbitoFestivoEnum = pgEnum("asistencia_ambito_festivo", ["nacional", "autonomico", "local"]);
+
+// Horario semanal por persona. Claves: día ISO (1 = lunes … 7 = domingo).
+export type HorarioSemanal = Partial<Record<"1" | "2" | "3" | "4" | "5" | "6" | "7", {
+  inicio: string;      // "09:00"
+  fin: string;         // "18:00"
+  descansoMin: number; // minutos de descanso no retribuido previstos
+}>>;
+
+export type EventoCorreccion = {
+  tipo: "entrada" | "salida" | "pausa_inicio" | "pausa_fin";
+  hora: string;        // "HH:MM" en hora de Madrid
+  tipoPausaId?: string;
+};
+
+// ─── Perfil laboral de cada persona ───────────────────────────────────────────
+
+export const asistenciaPerfil = pgTable("asistencia_perfil", {
+  userId: text("user_id").primaryKey().references(() => user.id),
+  tipoJornada: asistenciaTipoJornadaEnum("tipo_jornada").notNull().default("fija"),
+  horasSemanales: decimal("horas_semanales", { precision: 4, scale: 1 }).notNull().default("40.0"),
+  diasVacacionesAnuales: integer("dias_vacaciones_anuales").notNull().default(30),
+  fechaAlta: date("fecha_alta", { mode: "string" }),
+  ficha: boolean("ficha").notNull().default(true),
+  horarioSemanal: jsonb("horario_semanal").$type<HorarioSemanal | null>(),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+  actualizadoEn: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ─── Turnos y cuadrante (turnos rotativos) ────────────────────────────────────
+
+export const asistenciaTurno = pgTable("asistencia_turno", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  nombre: text("nombre").notNull(),
+  color: text("color").notNull().default("#6366f1"),
+  inicio: text("inicio").notNull(),
+  fin: text("fin").notNull(),
+  descansoMin: integer("descanso_min").notNull().default(0),
+  activo: boolean("activo").notNull().default(true),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const asistenciaCuadrante = pgTable("asistencia_cuadrante", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+  fecha: date("fecha", { mode: "string" }).notNull(),
+  turnoId: uuid("turno_id").notNull().references(() => asistenciaTurno.id),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("asistencia_cuadrante_user_fecha_uq").on(t.userId, t.fecha),
+  index("asistencia_cuadrante_fecha_idx").on(t.fecha),
+]);
+
+// ─── Tipos de pausa (los define el administrador) ─────────────────────────────
+
+export const asistenciaTipoPausa = pgTable("asistencia_tipo_pausa", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  nombre: text("nombre").notNull(),
+  retribuida: boolean("retribuida").notNull().default(false),
+  activo: boolean("activo").notNull().default(true),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ─── Tablet de la oficina (kiosko) ────────────────────────────────────────────
+
+export const asistenciaKiosko = pgTable("asistencia_kiosko", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  nombre: text("nombre").notNull(),
+  // Código de emparejamiento de un solo uso (se guarda solo su hash)
+  codigoHash: text("codigo_hash"),
+  codigoExpiraEn: timestamp("codigo_expira_en", { withTimezone: true }),
+  // Credencial permanente de la tablet (se guarda solo su hash)
+  secretoHash: text("secreto_hash"),
+  emparejadoEn: timestamp("emparejado_en", { withTimezone: true }),
+  revocadoEn: timestamp("revocado_en", { withTimezone: true }),
+  ultimoLatidoEn: timestamp("ultimo_latido_en", { withTimezone: true }),
+  creadoPor: text("creado_por").references(() => user.id),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("asistencia_kiosko_secreto_uq").on(t.secretoHash),
+]);
+
+// ─── Dispositivos autorizados por persona (WebAuthn / passkey) ────────────────
+
+export const asistenciaDispositivo = pgTable("asistencia_dispositivo", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+  tipo: asistenciaTipoDispositivoEnum("tipo").notNull().default("personal"),
+  nombre: text("nombre").notNull(),
+  credentialId: text("credential_id").notNull(),
+  clavePublica: text("clave_publica").notNull(),
+  contador: integer("contador").notNull().default(0),
+  transportes: jsonb("transportes").$type<string[]>().default([]),
+  estado: asistenciaEstadoDispositivoEnum("estado").notNull().default("pendiente"),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+  aprobadoPor: text("aprobado_por").references(() => user.id),
+  aprobadoEn: timestamp("aprobado_en", { withTimezone: true }),
+  revocadoEn: timestamp("revocado_en", { withTimezone: true }),
+  ultimoUsoEn: timestamp("ultimo_uso_en", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("asistencia_dispositivo_credential_uq").on(t.credentialId),
+  index("asistencia_dispositivo_user_idx").on(t.userId),
+]);
+
+// ─── Tokens QR de un solo uso (los genera la tablet) ──────────────────────────
+
+export const asistenciaQrToken = pgTable("asistencia_qr_token", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  kioskoId: uuid("kiosko_id").notNull().references(() => asistenciaKiosko.id),
+  tokenHash: text("token_hash").notNull(),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+  expiraEn: timestamp("expira_en", { withTimezone: true }).notNull(),
+  usadoEn: timestamp("usado_en", { withTimezone: true }),
+  usadoPor: text("usado_por").references(() => user.id),
+}, (t) => [
+  uniqueIndex("asistencia_qr_token_hash_uq").on(t.tokenHash),
+  index("asistencia_qr_token_expira_idx").on(t.expiraEn),
+]);
+
+// ─── Correcciones de fichajes (las pide la persona y las aprueba el admin) ────
+
+export const asistenciaCorreccion = pgTable("asistencia_correccion", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+  fecha: date("fecha", { mode: "string" }).notNull(),
+  eventos: jsonb("eventos").$type<EventoCorreccion[]>().notNull(),
+  motivo: text("motivo").notNull(),
+  estado: asistenciaEstadoSolicitudEnum("estado").notNull().default("pendiente"),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+  resueltaPor: text("resuelta_por").references(() => user.id),
+  resueltaEn: timestamp("resuelta_en", { withTimezone: true }),
+  comentarioAdmin: text("comentario_admin"),
+}, (t) => [
+  index("asistencia_correccion_user_idx").on(t.userId),
+  index("asistencia_correccion_estado_idx").on(t.estado),
+]);
+
+// ─── Registro de jornada (SOLO ESCRITURA, encadenado con hash) ────────────────
+// seq crece de 1 en 1 por persona. hash = SHA-256 de los datos del fichaje más
+// el hash anterior de esa persona, de modo que cualquier alteración se detecta.
+
+export const asistenciaFichaje = pgTable("asistencia_fichaje", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+  seq: integer("seq").notNull(),
+  tipo: asistenciaTipoEventoEnum("tipo").notNull(),
+  tipoPausaId: uuid("tipo_pausa_id").references(() => asistenciaTipoPausa.id),
+  // Instante real del evento (en una corrección es el instante corregido)
+  ocurridoEn: timestamp("ocurrido_en", { withTimezone: true }).notNull(),
+  // Instante en que el servidor registró el fichaje (siempre reloj del servidor)
+  registradoEn: timestamp("registrado_en", { withTimezone: true }).notNull().defaultNow(),
+  origen: asistenciaOrigenEnum("origen").notNull().default("qr"),
+  dispositivoId: uuid("dispositivo_id").references(() => asistenciaDispositivo.id),
+  kioskoId: uuid("kiosko_id").references(() => asistenciaKiosko.id),
+  qrTokenId: uuid("qr_token_id").references(() => asistenciaQrToken.id),
+  correccionId: uuid("correccion_id").references(() => asistenciaCorreccion.id),
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+  hashPrevio: text("hash_previo"),
+  hash: text("hash").notNull(),
+}, (t) => [
+  uniqueIndex("asistencia_fichaje_user_seq_uq").on(t.userId, t.seq),
+  index("asistencia_fichaje_user_ocurrido_idx").on(t.userId, t.ocurridoEn),
+  index("asistencia_fichaje_ocurrido_idx").on(t.ocurridoEn),
+]);
+
+// ─── Ausencias: vacaciones, bajas, permisos y faltas ──────────────────────────
+// solicitadaEn decide la prioridad entre solicitudes que coinciden.
+
+export const asistenciaAusencia = pgTable("asistencia_ausencia", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+  tipo: asistenciaTipoAusenciaEnum("tipo").notNull(),
+  desde: date("desde", { mode: "string" }).notNull(),
+  hasta: date("hasta", { mode: "string" }).notNull(),
+  dias: integer("dias").notNull(),
+  estado: asistenciaEstadoSolicitudEnum("estado").notNull().default("pendiente"),
+  motivo: text("motivo"),
+  // Dato de salud: se guarda FUERA de /uploads y solo lo sirve un endpoint propio
+  justificanteRuta: text("justificante_ruta"),
+  justificanteNombre: text("justificante_nombre"),
+  creadaPor: text("creada_por").references(() => user.id),
+  solicitadaEn: timestamp("solicitada_en", { withTimezone: true }).notNull().defaultNow(),
+  resueltaPor: text("resuelta_por").references(() => user.id),
+  resueltaEn: timestamp("resuelta_en", { withTimezone: true }),
+  comentarioAdmin: text("comentario_admin"),
+  actualizadoEn: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("asistencia_ausencia_user_idx").on(t.userId),
+  index("asistencia_ausencia_rango_idx").on(t.desde, t.hasta),
+  index("asistencia_ausencia_estado_idx").on(t.estado),
+]);
+
+// ─── Festivos (los edita el administrador) ────────────────────────────────────
+
+export const asistenciaFestivo = pgTable("asistencia_festivo", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  fecha: date("fecha", { mode: "string" }).notNull(),
+  nombre: text("nombre").notNull(),
+  ambito: asistenciaAmbitoFestivoEnum("ambito").notNull().default("nacional"),
+  activo: boolean("activo").notNull().default(true),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("asistencia_festivo_fecha_nombre_uq").on(t.fecha, t.nombre),
+]);
+
+// ─── Auditoría (SOLO ESCRITURA): accesos a datos de salud y cambios del admin ─
+
+export const asistenciaAuditoria = pgTable("asistencia_auditoria", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  actorId: text("actor_id").references(() => user.id),
+  accion: text("accion").notNull(),
+  recursoTipo: text("recurso_tipo").notNull(),
+  recursoId: text("recurso_id"),
+  detalle: jsonb("detalle"),
+  ip: text("ip"),
+  creadoEn: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("asistencia_auditoria_creado_idx").on(t.creadoEn),
+  index("asistencia_auditoria_actor_idx").on(t.actorId),
+]);
+
+export type AsistenciaPerfil = typeof asistenciaPerfil.$inferSelect;
+export type AsistenciaTurno = typeof asistenciaTurno.$inferSelect;
+export type AsistenciaCuadrante = typeof asistenciaCuadrante.$inferSelect;
+export type AsistenciaTipoPausa = typeof asistenciaTipoPausa.$inferSelect;
+export type AsistenciaKiosko = typeof asistenciaKiosko.$inferSelect;
+export type AsistenciaDispositivo = typeof asistenciaDispositivo.$inferSelect;
+export type AsistenciaQrToken = typeof asistenciaQrToken.$inferSelect;
+export type AsistenciaCorreccion = typeof asistenciaCorreccion.$inferSelect;
+export type AsistenciaFichaje = typeof asistenciaFichaje.$inferSelect;
+export type AsistenciaAusencia = typeof asistenciaAusencia.$inferSelect;
+export type AsistenciaFestivo = typeof asistenciaFestivo.$inferSelect;
+export type AsistenciaAuditoria = typeof asistenciaAuditoria.$inferSelect;
