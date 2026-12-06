@@ -12,7 +12,14 @@ type TipoNotif =
     | "estado_cliente"
     | "cuadre_pendiente"
     | "doc_nueva_solicitud"
-    | "doc_estado_cambiado";
+    | "doc_estado_cambiado"
+    | "asistencia_ausencia_solicitada"
+    | "asistencia_ausencia_resuelta"
+    | "asistencia_correccion_solicitada"
+    | "asistencia_correccion_resuelta"
+    | "asistencia_dispositivo_pendiente"
+    | "asistencia_recordatorio"
+    | "asistencia_salida_olvidada";
 
 interface CrearNotifOptions {
     tipo: TipoNotif;
@@ -64,4 +71,4 @@ export async function crearNotificacion(opts: CrearNotifOptions) {
         // No fallar si las notificaciones fallan
         console.error("Error creando notificación:", e);
     }
-}
+}

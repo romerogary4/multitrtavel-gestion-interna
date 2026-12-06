@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_ROUTES = ["/auth/login", "/auth/register"];
 
+// Control de asistencia: la tablet de la oficina (/kiosko) y la tarea periódica no tienen sesión
+// de persona; cada una se autentica con su propia credencial dentro de la ruta.
+const RUTAS_ASISTENCIA_ABIERTAS = ["/kiosko", "/api/asistencia/kiosko/", "/api/asistencia/cron"];
+
 // Rate limiting en memoria por IP (complementa el de Caddy)
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
@@ -66,6 +70,15 @@ export function middleware(request: NextRequest) {
   // Rutas públicas
   if (PUBLIC_ROUTES.some((r) => pathname.startsWith(r))) {
     return NextResponse.next();
+  }
+
+  if (RUTAS_ASISTENCIA_ABIERTAS.some((r) => pathname === r.replace(/\/$/, "") || pathname.startsWith(r.endsWith("/") ? r : r + "/"))) {
+    const abierta = NextResponse.next();
+    abierta.headers.set("X-Frame-Options", "DENY");
+    abierta.headers.set("X-Content-Type-Options", "nosniff");
+    abierta.headers.set("Referrer-Policy", "no-referrer");
+    abierta.headers.set("Cache-Control", "no-store");
+    return abierta;
   }
 
   // Archivos estáticos — protegidos por la API route con su propia auth

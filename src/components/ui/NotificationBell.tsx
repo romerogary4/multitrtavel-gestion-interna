@@ -10,6 +10,7 @@ interface Notif {
     mensaje: string;
     leida: boolean;
     clienteId?: string;
+    paraAdmin?: boolean;
     creadoEn: string;
 }
 
@@ -22,6 +23,13 @@ const TIPO_ICONO: Record<string, string> = {
     cliente_confirmado: "✓",
     estado_cliente: "🔄",
     cuadre_pendiente: "📋",
+    asistencia_ausencia_solicitada: "🗓️",
+    asistencia_ausencia_resuelta: "✅",
+    asistencia_correccion_solicitada: "✏️",
+    asistencia_correccion_resuelta: "✅",
+    asistencia_dispositivo_pendiente: "📱",
+    asistencia_recordatorio: "⏰",
+    asistencia_salida_olvidada: "⚠️",
 };
 
 const TIPO_COLOR: Record<string, string> = {
@@ -33,6 +41,13 @@ const TIPO_COLOR: Record<string, string> = {
     cliente_confirmado: "#16a34a",
     estado_cliente: "#7c3aed",
     cuadre_pendiente: "#d97706",
+    asistencia_ausencia_solicitada: "#2563eb",
+    asistencia_ausencia_resuelta: "#16a34a",
+    asistencia_correccion_solicitada: "#2563eb",
+    asistencia_correccion_resuelta: "#16a34a",
+    asistencia_dispositivo_pendiente: "#7c3aed",
+    asistencia_recordatorio: "#d97706",
+    asistencia_salida_olvidada: "#cc1111",
 };
 
 function timeAgo(dateStr: string): string {
@@ -96,6 +111,7 @@ export function NotificationBell({ asMenuItem = false }: { asMenuItem?: boolean 
     function handleNotifClick(n: Notif) {
         if (!n.leida) marcarUna(n.id);
         if (n.clienteId) router.push(`/clientes/${n.clienteId}`);
+        else if (n.tipo.startsWith("asistencia_")) router.push(n.paraAdmin ? "/admin/asistencia" : "/asistencia");
         setOpen(false);
     }
 
@@ -215,7 +231,7 @@ export function NotificationBell({ asMenuItem = false }: { asMenuItem?: boolean 
                                     style={{
                                         padding: "12px 18px",
                                         borderBottom: i < notifs.length - 1 ? "1px solid #f9f9f9" : "none",
-                                        cursor: n.clienteId ? "pointer" : "default",
+                                        cursor: n.clienteId || n.tipo.startsWith("asistencia_") ? "pointer" : "default",
                                         background: n.leida ? "white" : "#fef9f9",
                                         display: "flex", gap: 12, alignItems: "flex-start",
                                         transition: "background 0.15s",
@@ -264,4 +280,4 @@ export function NotificationBell({ asMenuItem = false }: { asMenuItem?: boolean 
             )}
         </div>
     );
-}
+}
