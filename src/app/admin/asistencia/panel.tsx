@@ -2,40 +2,98 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Check, X as Equis } from "lucide-react";
 import {
-  api, Aviso, Boton, Campo, campo, DIAS_SEM, ETIQUETA_AUSENCIA, ETIQUETA_EVENTO, Etiqueta, fechaCorta, Pestanas,
+  api, Aviso, Avatar, Boton, Contenedor, Kpi, tintaSobre, Campo, campo, DIAS_SEM, ETIQUETA_AUSENCIA, ETIQUETA_EVENTO, Etiqueta, fechaCorta, Pestanas,
   rojo, Tabla, Tarjeta, Titulo, useCarga, useMensaje, Vacio,
 } from "../../asistencia/_ui";
 import { Modal } from "../../asistencia/cliente";
 import { Turnos, PausasFestivos, Tablets } from "./panel2";
 
-type Tab = "pendientes" | "equipo" | "turnos" | "calendario" | "tablets" | "auditoria";
+type Tab = "ahora" | "pendientes" | "equipo" | "turnos" | "calendario" | "tablets" | "auditoria";
 
 export function Panel() {
-  const [tab, setTab] = useState<Tab>("pendientes");
+  const [tab, setTab] = useState<Tab>("ahora");
   const msg = useMensaje();
   const rep = useCarga<{ pendientes: { ausencias: number; correcciones: number; dispositivos: number } }>("/api/asistencia/reportes");
   const p = rep.datos?.pendientes;
   const total = p ? p.ausencias + p.correcciones + p.dispositivos : 0;
   return (
-    <>
+    <Contenedor>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
         <Titulo sub="Solicitudes por resolver, jornadas de cada persona, turnos, festivos, tablets y registro de auditoría.">Control de asistencia</Titulo>
-        <Link href="/admin/asistencia/reportes" style={{ background: rojo, color: "#fff", borderRadius: 12, padding: "11px 18px", fontWeight: 700, fontSize: 14 }}>Ver reportes mensuales</Link>
+        <Link href="/admin/asistencia/reportes" className="as-btn as-btn-primario">Ver reportes mensuales</Link>
       </div>
       {msg.aviso}
       <Pestanas valor={tab} onCambio={setTab} opciones={[
-        { id: "pendientes", texto: "Por resolver", badge: total || undefined }, { id: "equipo", texto: "Equipo y jornadas" },
+        { id: "ahora", texto: "Ahora mismo" }, { id: "pendientes", texto: "Por resolver", badge: total || undefined }, { id: "equipo", texto: "Equipo y jornadas" },
         { id: "turnos", texto: "Turnos y cuadrante" }, { id: "calendario", texto: "Pausas y festivos" },
         { id: "tablets", texto: "Tablets" }, { id: "auditoria", texto: "Auditoría" },
       ]} />
+      {tab === "ahora" && <Ahora />}
       {tab === "pendientes" && <Pendientes msg={msg} alCambiar={rep.recargar} />}
       {tab === "equipo" && <Equipo msg={msg} />}
       {tab === "turnos" && <Turnos msg={msg} />}
       {tab === "calendario" && <PausasFestivos msg={msg} />}
       {tab === "tablets" && <Tablets msg={msg} />}
       {tab === "auditoria" && <Auditoria />}
-    </>
+    </Contenedor>
+  );
+}
+
+// ─── Ahora mismo ──────────────────────────────────────────────────────────────
+type Ahora = { hoy: string; ahora: string; personas: { id: string; nombre: string; estado: "fuera" | "trabajando" | "en_pausa"; desde: string | null; ultimaSalida: string | null; turno: { nombre: string; color: string; inicio: string; fin: string } | null; ausencia: string | null; tarde: boolean }[] };
+
+function Ahora() {
+  const a = useCarga<Ahora>("/api/asistencia/admin/ahora");
+  useEffect(() => {
+    const id = setInterval(() => { if (!document.hidden) a.recargar(); }, 30_000);
+    return () => clearInterval(id);
+  }, [a.recargar]);
+  if (a.error) return <Aviso tipo="error">{a.error}</Aviso>;
+  if (!a.datos) return <Vacio>Cargando…</Vacio>;
+  const ps = a.datos.personas;
+  const cuenta = (f: (p: Ahora["personas"][number]) => boolean) => ps.filter(f).length;
+  const grupos = [
+    { t: "Trabajando", n: cuenta((p) => p.estado === "trabajando"), c: "#138a5b" },
+    { t: "En pausa", n: cuenta((p) => p.estado === "en_pausa"), c: "#c47a0a" },
+    { t: "Sin fichar a su hora", n: cuenta((p) => p.tarde), c: rojo },
+    { t: "Ausentes hoy", n: cuenta((p) => !!p.ausencia), c: "#2456d6" },
+  ];
+  const estadoTxt = (p: Ahora["personas"][number]) =>
+    p.ausencia ? { t: ETIQUETA_AUSENCIA[p.ausencia] ?? "Ausente", c: "#2456d6" }
+    : p.estado === "trabajando" ? { t: `Trabajando desde las ${p.desde}`, c: "#138a5b" }
+    : p.estado === "en_pausa" ? { t: `En pausa desde las ${p.desde}`, c: "#c47a0a" }
+    : p.tarde ? { t: "Aún no ha fichado la entrada", c: rojo }
+    : p.ultimaSalida ? { t: `Salió a las ${p.ultimaSalida}`, c: "var(--as-ink3)" }
+    : { t: p.turno ? "Todavía no es su hora" : "Sin turno hoy", c: "var(--as-ink3)" };
+  return (
+    <div style={{ display: "grid", gap: 18 }}>
+      <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+        {grupos.map((g) => <Kpi key={g.t} titulo={g.t} valor={String(g.n)} color={g.n ? g.c : undefined} />)}
+      </div>
+      {!ps.length ? <Tarjeta><Vacio>No hay personas con control de jornada activado.</Vacio></Tarjeta> : (
+        <Tarjeta titulo="Equipo ahora" sub={`Hoy ${fechaCorta(a.datos.hoy)} · actualizado a las ${a.datos.ahora}. Se refresca solo.`}>
+          <ul className="as-lista" style={{ listStyle: "none" }}>
+            {ps.map((p) => {
+              const e = estadoTxt(p);
+              return (
+                <li key={p.id} style={{ flexWrap: "wrap" }}>
+                  <Avatar nombre={p.nombre} tam={40} />
+                  <span style={{ flex: 1, minWidth: 180 }}>
+                    <strong>{p.nombre}</strong>
+                    <span style={{ display: "flex", gap: 7, alignItems: "center", fontSize: 13, color: e.c, fontWeight: 600, marginTop: 2 }}>
+                      <span aria-hidden className={p.estado === "trabajando" && !p.ausencia ? "as-pulso" : ""} style={{ width: 9, height: 9, borderRadius: 99, background: e.c }} />{e.t}
+                    </span>
+                  </span>
+                  {p.turno && <Etiqueta color={tintaSobre(p.turno.color)} fondo={p.turno.color}>{p.turno.nombre} · {p.turno.inicio}–{p.turno.fin}</Etiqueta>}
+                </li>
+              );
+            })}
+          </ul>
+        </Tarjeta>
+      )}
+    </div>
   );
 }
 
@@ -61,18 +119,18 @@ function Pendientes({ msg, alCambiar }: { msg: ReturnType<typeof useMensaje>; al
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      {!pendAus.length && !pendCor.length && !pendDis.length && <Tarjeta><Vacio>No hay nada pendiente. Todo al día.</Vacio></Tarjeta>}
+      {!pendAus.length && !pendCor.length && !pendDis.length && <Tarjeta><Vacio ilustracion="ok">No hay nada pendiente. Todo al día.</Vacio></Tarjeta>}
 
       {pendAus.length > 0 && (
         <Tarjeta titulo={`Ausencias y vacaciones (${pendAus.length})`}>
           <ul style={{ listStyle: "none", display: "grid", gap: 12 }}>
             {pendAus.map((a) => (
-              <li key={a.id} style={{ border: "1px solid #ebebeb", borderRadius: 14, padding: 14 }}>
+              <li key={a.id} className="as-item">
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                  <strong>{a.nombre} · {ETIQUETA_AUSENCIA[a.tipo]}</strong>
-                  <span style={{ fontSize: 13, color: "#4b5563" }}>{fechaCorta(a.desde)} – {fechaCorta(a.hasta)} · {a.dias} días</span>
+                  <span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar nombre={a.nombre} tam={34} /><strong>{a.nombre} · {ETIQUETA_AUSENCIA[a.tipo]}</strong></span>
+                  <span style={{ fontSize: 13, color: "var(--as-ink2)" }}>{fechaCorta(a.desde)} – {fechaCorta(a.hasta)} · {a.dias} días</span>
                 </div>
-                {a.motivo && <p style={{ fontSize: 13, color: "#4b5563", marginTop: 4 }}>{a.motivo}</p>}
+                {a.motivo && <p style={{ fontSize: 13, color: "var(--as-ink2)", marginTop: 4 }}>{a.motivo}</p>}
                 {a.coincidencias.length > 0 && (
                   <div style={{ marginTop: 10 }}>
                     <Aviso tipo="aviso">
@@ -84,8 +142,8 @@ function Pendientes({ msg, alCambiar }: { msg: ReturnType<typeof useMensaje>; al
                 <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
                   <input placeholder="Comentario (opcional)" value={coment[a.id] ?? ""} onChange={(e) => setComent({ ...coment, [a.id]: e.target.value })} style={{ ...campo, flex: 1, minWidth: 180, width: "auto" }} />
                   {a.tieneJustificante && <a href={`/api/asistencia/ausencias/${a.id}/justificante`} style={{ fontSize: 13, fontWeight: 600 }}>Ver justificante</a>}
-                  <Boton tipo="peligro" onClick={() => llamar(`/api/asistencia/ausencias/${a.id}`, "PATCH", { accion: "rechazar", comentario: coment[a.id] }, "Solicitud rechazada")}>Rechazar</Boton>
-                  <Boton tipo="primario" onClick={() => llamar(`/api/asistencia/ausencias/${a.id}`, "PATCH", { accion: "aprobar", comentario: coment[a.id] }, "Solicitud aprobada")}>Aprobar</Boton>
+                  <Boton tipo="peligro" onClick={() => llamar(`/api/asistencia/ausencias/${a.id}`, "PATCH", { accion: "rechazar", comentario: coment[a.id] }, "Solicitud rechazada")}><Equis size={15} />Rechazar</Boton>
+                  <Boton tipo="primario" onClick={() => llamar(`/api/asistencia/ausencias/${a.id}`, "PATCH", { accion: "aprobar", comentario: coment[a.id] }, "Solicitud aprobada")}><Check size={15} />Aprobar</Boton>
                 </div>
               </li>
             ))}
@@ -97,14 +155,14 @@ function Pendientes({ msg, alCambiar }: { msg: ReturnType<typeof useMensaje>; al
         <Tarjeta titulo={`Correcciones de fichajes (${pendCor.length})`}>
           <ul style={{ listStyle: "none", display: "grid", gap: 12 }}>
             {pendCor.map((c) => (
-              <li key={c.id} style={{ border: "1px solid #ebebeb", borderRadius: 14, padding: 14 }}>
-                <strong>{c.nombre} · {fechaCorta(c.fecha)}</strong>
+              <li key={c.id} className="as-item">
+                <span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar nombre={c.nombre} tam={34} /><strong>{c.nombre} · {fechaCorta(c.fecha)}</strong></span>
                 <p style={{ fontSize: 13, marginTop: 4 }}>Añadir: {c.eventos.map((e) => `${ETIQUETA_EVENTO[e.tipo].toLowerCase()} ${e.hora}`).join(", ")}</p>
-                <p style={{ fontSize: 13, color: "#4b5563" }}>Motivo: {c.motivo}</p>
+                <p style={{ fontSize: 13, color: "var(--as-ink2)" }}>Motivo: {c.motivo}</p>
                 <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
                   <input placeholder="Comentario (opcional)" value={coment[c.id] ?? ""} onChange={(e) => setComent({ ...coment, [c.id]: e.target.value })} style={{ ...campo, flex: 1, minWidth: 180, width: "auto" }} />
-                  <Boton tipo="peligro" onClick={() => llamar(`/api/asistencia/correcciones/${c.id}`, "PATCH", { accion: "rechazar", comentario: coment[c.id] }, "Corrección rechazada")}>Rechazar</Boton>
-                  <Boton tipo="primario" onClick={() => llamar(`/api/asistencia/correcciones/${c.id}`, "PATCH", { accion: "aprobar", comentario: coment[c.id] }, "Corrección aprobada y añadida al registro")}>Aprobar</Boton>
+                  <Boton tipo="peligro" onClick={() => llamar(`/api/asistencia/correcciones/${c.id}`, "PATCH", { accion: "rechazar", comentario: coment[c.id] }, "Corrección rechazada")}><Equis size={15} />Rechazar</Boton>
+                  <Boton tipo="primario" onClick={() => llamar(`/api/asistencia/correcciones/${c.id}`, "PATCH", { accion: "aprobar", comentario: coment[c.id] }, "Corrección aprobada y añadida al registro")}><Check size={15} />Aprobar</Boton>
                 </div>
               </li>
             ))}
@@ -117,9 +175,9 @@ function Pendientes({ msg, alCambiar }: { msg: ReturnType<typeof useMensaje>; al
           <Tabla cabecera={["Persona", "Dispositivo", "Registrado", ""]} filas={pendDis.map((d) => [
             <strong key="p">{d.persona}</strong>, d.nombre, new Date(d.creadoEn).toLocaleString("es-ES", { timeZone: "Europe/Madrid" }),
             <span key="a" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <Boton tipo="primario" onClick={() => llamar("/api/asistencia/admin/dispositivos", "PATCH", { id: d.id, accion: "aprobar", tipo: "personal" }, "Dispositivo aprobado")}>Aprobar</Boton>
+              <Boton tipo="primario" onClick={() => llamar("/api/asistencia/admin/dispositivos", "PATCH", { id: d.id, accion: "aprobar", tipo: "personal" }, "Dispositivo aprobado")}><Check size={15} />Aprobar</Boton>
               <Boton onClick={() => llamar("/api/asistencia/admin/dispositivos", "PATCH", { id: d.id, accion: "aprobar", tipo: "asignado" }, "Aprobado como móvil de empresa")}>Aprobar como móvil de empresa</Boton>
-              <Boton tipo="peligro" onClick={() => llamar("/api/asistencia/admin/dispositivos", "PATCH", { id: d.id, accion: "revocar" }, "Dispositivo rechazado")}>Rechazar</Boton>
+              <Boton tipo="peligro" onClick={() => llamar("/api/asistencia/admin/dispositivos", "PATCH", { id: d.id, accion: "revocar" }, "Dispositivo rechazado")}><Equis size={15} />Rechazar</Boton>
             </span>,
           ])} />
         </Tarjeta>
@@ -154,7 +212,7 @@ function Equipo({ msg }: { msg: ReturnType<typeof useMensaje> }) {
     <Tarjeta titulo="Personas y tipo de jornada">
       {!eq.datos ? <Vacio>Cargando…</Vacio> : (
         <Tabla cabecera={["Persona", "Jornada", "Horas/semana", "Vacaciones/año", "Alta", "Ficha", ""]} filas={eq.datos.personas.map((p) => [
-          <span key="n"><strong>{p.nombre}</strong><br /><span style={{ fontSize: 12, color: "#6b7280" }}>{p.email}</span></span>,
+          <span key="n"><strong>{p.nombre}</strong><br /><span style={{ fontSize: 12, color: "var(--as-ink3)" }}>{p.email}</span></span>,
           <span key="j">{TJ[p.perfil.tipoJornada]}{!p.configurado && <Etiqueta color="#92400e" fondo="#fef3c7"> Sin configurar</Etiqueta>}</span>,
           Number(p.perfil.horasSemanales), p.perfil.diasVacacionesAnuales, p.perfil.fechaAlta ? fechaCorta(p.perfil.fechaAlta) : "—",
           p.perfil.ficha ? "Sí" : "No", <Boton key="e" onClick={() => setEdit(p)}>Editar</Boton>,
@@ -201,7 +259,7 @@ function FormPerfil({ p, cerrar, listo }: { p: Persona; cerrar: () => void; list
         </div>
         {tj === "fija" && (
           <div>
-            <p style={{ fontSize: 12, fontWeight: 600, color: "#4b5563", marginBottom: 6 }}>Horario semanal (deja un día sin marcar si no trabaja)</p>
+            <p style={{ fontSize: 12, fontWeight: 600, color: "var(--as-ink2)", marginBottom: 6 }}>Horario semanal (deja un día sin marcar si no trabaja)</p>
             {[1, 2, 3, 4, 5, 6, 7].map((i) => {
               const v = h[String(i)];
               return (
@@ -211,11 +269,11 @@ function FormPerfil({ p, cerrar, listo }: { p: Persona; cerrar: () => void; list
                     <input type="time" value={v.inicio} onChange={(e) => setH({ ...h, [i]: { ...v, inicio: e.target.value } })} style={campo} aria-label="Entrada" />
                     <input type="time" value={v.fin} onChange={(e) => setH({ ...h, [i]: { ...v, fin: e.target.value } })} style={campo} aria-label="Salida" />
                     <input type="number" min={0} max={240} value={v.descansoMin} onChange={(e) => setH({ ...h, [i]: { ...v, descansoMin: Number(e.target.value) } })} style={campo} aria-label="Minutos de descanso" title="Minutos de descanso no retribuido" />
-                  </> : <span style={{ gridColumn: "2 / -1", fontSize: 12, color: "#9ca3af" }}>No trabaja</span>}
+                  </> : <span style={{ gridColumn: "2 / -1", fontSize: 12, color: "var(--as-ink3)" }}>No trabaja</span>}
                 </div>
               );
             })}
-            <p style={{ fontSize: 12, color: "#9ca3af" }}>La última columna son los minutos de descanso que se descuentan de la jornada prevista.</p>
+            <p style={{ fontSize: 12, color: "var(--as-ink3)" }}>La última columna son los minutos de descanso que se descuentan de la jornada prevista.</p>
           </div>
         )}
         {error && <Aviso tipo="error">{error}</Aviso>}
@@ -239,7 +297,7 @@ function Auditoria() {
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <Tarjeta titulo="Integridad del registro de jornada" acciones={<Boton tipo="primario" onClick={verificar} deshabilitado={cargando}>Comprobar ahora</Boton>}>
-        <p style={{ fontSize: 14, color: "#4b5563", lineHeight: 1.5 }}>Cada fichaje queda encadenado con el anterior mediante una huella digital. Si alguien alterase una fila directamente en la base de datos, esta comprobación lo detecta. Útil antes de entregar el registro en una inspección.</p>
+        <p style={{ fontSize: 14, color: "var(--as-ink2)", lineHeight: 1.5 }}>Cada fichaje queda encadenado con el anterior mediante una huella digital. Si alguien alterase una fila directamente en la base de datos, esta comprobación lo detecta. Útil antes de entregar el registro en una inspección.</p>
         {err && <div style={{ marginTop: 12 }}><Aviso tipo="error">{err}</Aviso></div>}
         {ver && <div style={{ marginTop: 12 }}>{ver.ok ? <Aviso tipo="ok">Registro íntegro: {ver.total} fichajes comprobados, sin alteraciones.</Aviso> : <Aviso tipo="error">Se han encontrado {ver.errores.length} incidencias en {ver.total} fichajes: {ver.errores.slice(0, 5).map((e) => `#${e.seq} ${e.problema}`).join("; ")}</Aviso>}</div>}
       </Tarjeta>
@@ -247,7 +305,7 @@ function Auditoria() {
         {!au.datos ? <Vacio>Cargando…</Vacio> : (
           <Tabla cabecera={["Cuándo", "Quién", "Acción", "Detalle", "IP"]} filas={au.datos.registros.map((r) => [
             new Date(r.creadoEn).toLocaleString("es-ES", { timeZone: "Europe/Madrid" }), r.actor ?? "Sistema", r.accion.replace(/_/g, " "),
-            <span key="d" style={{ fontSize: 12, color: "#6b7280" }}>{r.detalle ? JSON.stringify(r.detalle).slice(0, 90) : ""}</span>, r.ip ?? "",
+            <span key="d" style={{ fontSize: 12, color: "var(--as-ink3)" }}>{r.detalle ? JSON.stringify(r.detalle).slice(0, 90) : ""}</span>, r.ip ?? "",
           ])} />
         )}
       </Tarjeta>

@@ -19,7 +19,10 @@ export default function LoginPage() {
       // Guardar rol en cookie para protección de rutas en middleware
       const rol = (result.data?.user as any)?.rol || "agente";
       document.cookie = `user_rol=${rol};path=/;max-age=604800;samesite=strict`;
-      router.push("/dashboard");
+      // Vuelve a donde iba (p. ej. al QR de fichar). Solo rutas internas: nada de "//" ni de otros dominios.
+      const destino = new URLSearchParams(window.location.search).get("callbackUrl");
+      const seguro = destino && destino.startsWith("/") && !destino.startsWith("//") && !destino.includes("\\") ? destino : "/dashboard";
+      router.push(seguro);
       router.refresh();
     } catch {
       toast.error("Error al iniciar sesión");

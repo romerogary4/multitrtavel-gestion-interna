@@ -3,14 +3,21 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { startAuthentication, browserSupportsWebAuthn } from "@simplewebauthn/browser";
-import { api, ETIQUETA_EVENTO, rojo } from "../asistencia/_ui";
+import { Coffee, LogIn, LogOut, Play, QrCode, ShieldAlert, Smartphone } from "lucide-react";
+import { api, Contenedor, ETIQUETA_EVENTO, rojo } from "../asistencia/_ui";
 
 type Opciones = { opciones: any; estado: string; acciones: string[]; pausas: { id: string; nombre: string; retribuida: boolean }[]; expiraEn: string };
 type Fase = "cargando" | "sin_qr" | "listo" | "verificando" | "hecho" | "error";
 
 const TEXTO_ESTADO: Record<string, string> = { fuera: "Fuera de jornada", trabajando: "Trabajando", en_pausa: "En pausa" };
-const ICONO: Record<string, string> = { entrada: "→", salida: "←", pausa_inicio: "⏸", pausa_fin: "▶" };
-const COLOR: Record<string, string> = { entrada: "#16a34a", salida: rojo, pausa_inicio: "#d97706", pausa_fin: "#16a34a" };
+const ICONO: Record<string, typeof LogIn> = { entrada: LogIn, salida: LogOut, pausa_inicio: Coffee, pausa_fin: Play };
+const COLOR: Record<string, string> = { entrada: "#138a5b", salida: "#c8102e", pausa_inicio: "#c47a0a", pausa_fin: "#138a5b" };
+const MENSAJE_FINAL: Record<string, { titulo: string; detalle: string; siguiente: string }> = {
+  entrada: { titulo: "Entrada registrada", detalle: "Que tengas una buena jornada.", siguiente: "Para una pausa o para terminar, vuelve a escanear el QR de la tablet." },
+  salida: { titulo: "Salida registrada", detalle: "Gracias por tu trabajo de hoy. ¡Hasta pronto!", siguiente: "Tu jornada de hoy ya está cerrada." },
+  pausa_inicio: { titulo: "Pausa registrada", detalle: "Disfruta del descanso.", siguiente: "Al volver, escanea el QR y elige «Fin de pausa»." },
+  pausa_fin: { titulo: "Vuelta de la pausa registrada", detalle: "Bienvenida de nuevo.", siguiente: "Para terminar la jornada, escanea el QR y elige «Salida»." },
+};
 
 export function Fichar({ nombre }: { nombre: string }) {
   const [fase, setFase] = useState<Fase>("cargando");
@@ -53,6 +60,7 @@ export function Fichar({ nombre }: { nombre: string }) {
         method: "POST", json: { token: token.current, accion, tipoPausaId: accion === "pausa_inicio" ? pausaId : undefined, respuesta },
       });
       setHecho(r); setFase("hecho");
+      if (navigator.vibrate) navigator.vibrate(60);
     } catch (e: any) {
       const cancelado = e?.name === "NotAllowedError";
       setError({ texto: cancelado ? "No se completó la verificación del móvil. Vuelve a escanear el QR e inténtalo de nuevo." : e.message, codigo: e.codigo });
@@ -60,75 +68,125 @@ export function Fichar({ nombre }: { nombre: string }) {
     }
   }
 
+  const fin = hecho ? MENSAJE_FINAL[hecho.tipo] : null;
+  const caducado = fase === "listo" && segundos <= 0;
+
   return (
-    <main style={{ minHeight: "100vh", background: "#f4f4f6", display: "flex", justifyContent: "center", padding: "28px 18px" }}>
-      <div style={{ width: "100%", maxWidth: 460 }}>
-        <p style={{ fontFamily: "var(--font-playfair)", fontWeight: 700, fontSize: 18 }}>MultiTravel <span style={{ color: rojo, fontFamily: "inherit" }}>Cherry Matute</span></p>
+    <Contenedor>
+      <style>{`
+        .fi-pagina{min-height:100dvh;background:#f4f4f6;display:flex;justify-content:center;padding:calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+        .fi-marca{font-weight:800;letter-spacing:-0.03em;font-size:17px;display:flex;align-items:center;gap:8px}
+        .fi-pase{background:#fff;border:1px solid var(--as-line);border-radius:28px;overflow:hidden;box-shadow:0 20px 60px #12141a14;margin-top:16px}
+        .fi-cab{background:var(--as-navy);color:#fff;padding:22px 24px 20px}
+        .fi-cuerpo{padding:24px;position:relative}
+        .fi-cuerpo::before,.fi-cuerpo::after{content:"";position:absolute;top:-13px;width:26px;height:26px;border-radius:99px;background:#f4f4f6;border:0}
+        .fi-cuerpo::before{left:-13px}.fi-cuerpo::after{right:-13px}
+        .fi-perf{border-top:2px dashed #e3e5ec;margin:0 14px}
+        .fi-accion{width:100%;min-height:72px;border:none;border-radius:20px;color:#fff;font:700 19px var(--font-inter),system-ui,sans-serif;display:flex;align-items:center;justify-content:center;gap:12px;cursor:pointer;transition:transform .12s,filter .15s;box-shadow:0 10px 24px #12141a22}
+        .fi-accion:hover:not(:disabled){filter:brightness(1.07)}
+        .fi-accion:active:not(:disabled){transform:scale(.985)}
+        .fi-accion:disabled{opacity:.5}
+        .fi-accion:focus-visible{outline:4px solid #12141a55;outline-offset:3px}
+        .fi-check{stroke-dasharray:60;stroke-dashoffset:60;animation:fi-dibuja .6s .15s ease-out forwards}
+        @keyframes fi-dibuja{to{stroke-dashoffset:0}}
+        @keyframes fi-escala{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+        .fi-sello{animation:fi-escala .4s cubic-bezier(.2,1.4,.4,1) both}
+        @media (prefers-reduced-motion:reduce){.fi-check{animation:none;stroke-dashoffset:0}.fi-sello{animation:none}}
+      `}</style>
+      <main className="fi-pagina">
+        <div style={{ width: "100%", maxWidth: 460 }}>
+          <p className="fi-marca"><span aria-hidden style={{ width: 10, height: 10, borderRadius: 99, background: rojo }} />MultiTravel <span style={{ color: rojo }}>Cherry Matute</span></p>
 
-        <div style={{ background: "#fff", border: "1px solid #ebebeb", borderRadius: 22, padding: 26, marginTop: 18, boxShadow: "0 8px 30px rgba(0,0,0,0.05)" }}>
-          {fase === "cargando" && <p role="status" style={{ color: "#6b7280" }}>Comprobando el QR…</p>}
+          <div className="fi-pase as-entra">
+            <div className="fi-cab">
+              <p style={{ fontSize: 12, color: "#ffffffb0", fontWeight: 600 }}>Fichaje · pase de jornada</p>
+              <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: "-0.035em", marginTop: 4 }}>
+                {fase === "hecho" && fin ? fin.titulo : `Hola, ${nombre}`}
+              </h1>
+              {fase === "listo" && datos && <p style={{ fontSize: 14, color: "#ffffffc7", marginTop: 4 }}>Ahora mismo: <strong style={{ color: "#fff" }}>{TEXTO_ESTADO[datos.estado]}</strong></p>}
+            </div>
 
-          {fase === "sin_qr" && (
-            <>
-              <h1 style={{ fontFamily: "var(--font-playfair)", fontSize: 24 }}>Hola, {nombre}</h1>
-              <p style={{ color: "#4b5563", marginTop: 10, lineHeight: 1.5 }}>Para fichar, abre la cámara del móvil y apunta al QR que muestra la tablet de la oficina. Esta página se abrirá sola.</p>
-              <Link href="/asistencia" style={{ display: "inline-block", marginTop: 18, color: rojo, fontWeight: 600 }}>Ir a mi asistencia</Link>
-            </>
-          )}
+            <div className="fi-cuerpo">
+              {fase === "cargando" && <p role="status" style={{ color: "var(--as-ink2)", textAlign: "center", padding: "20px 0" }}>Comprobando el QR…</p>}
 
-          {fase === "listo" && datos && (
-            <>
-              <h1 style={{ fontFamily: "var(--font-playfair)", fontSize: 24 }}>Hola, {nombre}</h1>
-              <p style={{ color: "#4b5563", marginTop: 6 }}>Ahora mismo: <strong>{TEXTO_ESTADO[datos.estado]}</strong></p>
-
-              {datos.acciones.includes("pausa_inicio") && datos.pausas.length > 0 && (
-                <label style={{ display: "block", marginTop: 16, fontSize: 12, fontWeight: 600, color: "#4b5563" }}>
-                  Tipo de pausa, si vas a hacer una
-                  <select value={pausaId} onChange={(e) => setPausaId(e.target.value)}
-                    style={{ display: "block", width: "100%", marginTop: 5, padding: "11px 12px", borderRadius: 10, border: "1.5px solid #e0e0e8", fontSize: 15, fontFamily: "inherit" }}>
-                    {datos.pausas.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.retribuida ? " (retribuida)" : ""}</option>)}
-                  </select>
-                </label>
+              {fase === "sin_qr" && (
+                <div style={{ textAlign: "center", padding: "8px 0" }}>
+                  <span aria-hidden style={{ width: 64, height: 64, borderRadius: 20, background: "#f1f2f6", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 14 }}><QrCode size={30} /></span>
+                  <p style={{ color: "var(--as-ink2)", lineHeight: 1.55, fontSize: 15 }}>Para fichar, abre la cámara del móvil y apunta al QR de la tablet de la oficina. Esta página se abrirá sola.</p>
+                  <Link href="/asistencia" className="as-btn as-btn-suave" style={{ marginTop: 20 }}>Ir a mi asistencia</Link>
+                </div>
               )}
 
-              <div style={{ display: "grid", gap: 10, marginTop: 18 }}>
-                {datos.acciones.map((a) => (
-                  <button key={a} onClick={() => fichar(a)} disabled={a === "pausa_inicio" && !pausaId}
-                    style={{ background: COLOR[a], color: "#fff", border: "none", borderRadius: 16, padding: "20px 18px", fontSize: 19, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", gap: 12, justifyContent: "center" }}>
-                    <span aria-hidden>{ICONO[a]}</span>{ETIQUETA_EVENTO[a]}
-                  </button>
-                ))}
-              </div>
-              <p style={{ marginTop: 16, fontSize: 12, color: segundos <= 8 ? rojo : "#9ca3af", textAlign: "center" }} aria-live="polite">
-                {segundos > 0 ? `Este QR vale ${segundos} s más. Pulsa y confirma con tu huella, cara o PIN.` : "Este QR ha caducado. Escanea el nuevo de la tablet."}
-              </p>
-            </>
-          )}
+              {fase === "listo" && datos && (
+                <>
+                  {datos.acciones.includes("pausa_inicio") && datos.pausas.length > 0 && (
+                    <label style={{ display: "block", marginBottom: 16, fontSize: 12.5, fontWeight: 600, color: "var(--as-ink2)" }}>
+                      Tipo de pausa, si vas a hacer una
+                      <select value={pausaId} onChange={(e) => setPausaId(e.target.value)} style={{ marginTop: 6, minHeight: 48, fontSize: 16 }}>
+                        {datos.pausas.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.retribuida ? " (retribuida)" : ""}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <div style={{ display: "grid", gap: 12 }}>
+                    {datos.acciones.map((a) => {
+                      const I = ICONO[a];
+                      return (
+                        <button key={a} className="fi-accion" onClick={() => fichar(a)} disabled={(a === "pausa_inicio" && !pausaId) || caducado} style={{ background: COLOR[a] }}>
+                          <I size={26} aria-hidden />{ETIQUETA_EVENTO[a]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ marginTop: 18 }} aria-live="polite">
+                    <div style={{ height: 5, background: "#eef0f4", borderRadius: 99, overflow: "hidden" }} role="img" aria-label={`El QR vale ${segundos} segundos más`}>
+                      <div style={{ width: `${Math.min(100, (segundos / 30) * 100)}%`, height: "100%", background: segundos <= 8 ? rojo : "#16213a", transition: "width .5s linear, background .3s" }} />
+                    </div>
+                    <p style={{ marginTop: 8, fontSize: 12.5, color: segundos <= 8 ? rojo : "var(--as-ink3)", textAlign: "center" }}>
+                      {segundos > 0 ? `Este QR vale ${segundos} s más. Pulsa y confirma con tu huella, cara o PIN.` : "Este QR ha caducado. Escanea el nuevo de la tablet."}
+                    </p>
+                  </div>
+                </>
+              )}
 
-          {fase === "verificando" && <p role="status" style={{ fontSize: 17, fontWeight: 600 }}>Confirma con la huella, la cara o el PIN del móvil…</p>}
+              {fase === "verificando" && (
+                <div role="status" style={{ textAlign: "center", padding: "16px 0" }}>
+                  <span aria-hidden style={{ width: 64, height: 64, borderRadius: 20, background: "#eaf0fd", color: "#2456d6", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 14 }}><Smartphone size={30} /></span>
+                  <p style={{ fontSize: 18, fontWeight: 700, letterSpacing: "-0.02em" }}>Confirma en tu móvil</p>
+                  <p style={{ color: "var(--as-ink2)", marginTop: 6, fontSize: 14.5 }}>Usa tu huella, tu cara o tu PIN.</p>
+                </div>
+              )}
 
-          {fase === "hecho" && hecho && (
-            <div role="status" style={{ textAlign: "center", padding: "10px 0" }}>
-              <div aria-hidden style={{ width: 76, height: 76, borderRadius: 99, background: "#16a34a", color: "#fff", fontSize: 40, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 14px" }}>✓</div>
-              <h1 style={{ fontFamily: "var(--font-playfair)", fontSize: 26 }}>{ETIQUETA_EVENTO[hecho.tipo]} registrada</h1>
-              <p style={{ fontSize: 40, fontWeight: 800, marginTop: 6, fontVariantNumeric: "tabular-nums" }}>{hecho.hora}</p>
-              <Link href="/asistencia" style={{ display: "inline-block", marginTop: 18, color: rojo, fontWeight: 600 }}>Ver mi jornada</Link>
-            </div>
-          )}
+              {fase === "hecho" && hecho && fin && (
+                <div role="status" style={{ textAlign: "center" }}>
+                  <svg className="fi-sello" width="84" height="84" viewBox="0 0 84 84" aria-hidden style={{ margin: "0 auto 8px", display: "block" }}>
+                    <circle cx="42" cy="42" r="40" fill={COLOR[hecho.tipo]} />
+                    <path className="fi-check" d="M25 43l12 12 23-26" fill="none" stroke="#fff" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <p className="as-num" style={{ fontSize: 56, fontWeight: 800, lineHeight: 1.05 }}>{hecho.hora}</p>
+                  <p style={{ fontSize: 16, fontWeight: 600, marginTop: 6 }}>{fin.detalle}</p>
+                  <div className="fi-perf" style={{ margin: "22px 0 16px" }} />
+                  <p style={{ fontSize: 13.5, color: "var(--as-ink2)", lineHeight: 1.5 }}>{fin.siguiente}</p>
+                  <Link href="/asistencia" className="as-btn as-btn-suave" style={{ marginTop: 16 }}>Ver mi jornada</Link>
+                </div>
+              )}
 
-          {fase === "error" && error && (
-            <div role="alert">
-              <h1 style={{ fontFamily: "var(--font-playfair)", fontSize: 22 }}>No se ha podido fichar</h1>
-              <p style={{ color: "#991b1b", marginTop: 10, lineHeight: 1.5 }}>{error.texto}</p>
-              {error.codigo === "dispositivo_invalido" && (
-                <Link href="/asistencia?tab=dispositivos" style={{ display: "inline-block", marginTop: 16, background: rojo, color: "#fff", padding: "12px 18px", borderRadius: 12, fontWeight: 700 }}>
-                  Registrar este móvil
-                </Link>
+              {fase === "error" && error && (
+                <div role="alert" style={{ textAlign: "center" }}>
+                  <span aria-hidden style={{ width: 64, height: 64, borderRadius: 20, background: "#fdecee", color: rojo, display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 14 }}><ShieldAlert size={30} /></span>
+                  <p style={{ fontSize: 18, fontWeight: 700, letterSpacing: "-0.02em" }}>No se ha podido fichar</p>
+                  <p style={{ color: "#9d0c24", marginTop: 8, lineHeight: 1.5, fontSize: 14.5 }}>{error.texto}</p>
+                  {error.codigo === "dispositivo_invalido" && (
+                    <Link href="/asistencia?tab=dispositivos" className="as-btn as-btn-primario" style={{ marginTop: 18 }}>Registrar este móvil</Link>
+                  )}
+                  {error.codigo !== "dispositivo_invalido" && (
+                    <p style={{ fontSize: 13, color: "var(--as-ink3)", marginTop: 14 }}>Vuelve a escanear el QR de la tablet.</p>
+                  )}
+                </div>
               )}
             </div>
-          )}
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </Contenedor>
   );
 }

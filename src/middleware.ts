@@ -94,7 +94,8 @@ export function middleware(request: NextRequest) {
   // Sin sesión en páginas → login
   if (!sessionToken && !pathname.startsWith("/api/")) {
     const loginUrl = new URL("/auth/login", request.url);
-    loginUrl.searchParams.set("callbackUrl", pathname);
+    // Para volver al QR de fichar tras iniciar sesión se conserva su token (vale 30 s y un solo uso).
+    loginUrl.searchParams.set("callbackUrl", pathname === "/fichar" ? pathname + request.nextUrl.search : pathname);
     return NextResponse.redirect(loginUrl);
   }
 
