@@ -52,7 +52,7 @@ export const iniciales = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 
 
 export const ETIQUETA_EVENTO: Record<string, string> = { entrada: "Entrada", salida: "Salida", pausa_inicio: "Inicio de pausa", pausa_fin: "Fin de pausa" };
 export const ETIQUETA_AUSENCIA: Record<string, string> = {
-  vacaciones: "Vacaciones", baja_medica: "Baja médica", permiso_retribuido: "Permiso retribuido",
+  vacaciones: "Vacaciones", baja_medica: "Baja médica", permiso_retribuido: "Día libre / permiso retribuido",
   falta_justificada: "Falta justificada", falta_injustificada: "Falta injustificada",
 };
 
@@ -73,7 +73,7 @@ export const ESTADO_DIA: Record<string, { texto: string; fondo: string; tinta: s
   festivo: { texto: "Festivo", fondo: "#5b6170", tinta: "#fff" },
   vacaciones: { texto: "Vacaciones", fondo: "#2456d6", tinta: "#fff" },
   baja_medica: { texto: "Baja médica", fondo: "#7a3fd1", tinta: "#fff" },
-  permiso_retribuido: { texto: "Permiso", fondo: "#0b8a8a", tinta: "#fff" },
+  permiso_retribuido: { texto: "Día libre", fondo: "#0b8a8a", tinta: "#fff" },
   falta_justificada: { texto: "Falta justificada", fondo: "#0b6f6f", tinta: "#fff" },
   falta_injustificada: { texto: "Falta injustificada", fondo: "#c8102e", tinta: "#fff" },
   sin_registro: { texto: "Sin registro", fondo: "#fbd5d9", tinta: "#8f0b21" },

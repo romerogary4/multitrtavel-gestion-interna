@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
+import { Armchair, CalendarOff, Check, ChevronLeft, ChevronRight, Coffee, HeartPulse, Monitor, Palmtree, Pencil, TriangleAlert, UserRoundX } from "lucide-react";
 import {
-  api, Aviso, Avatar, Boton, Campo, diaSemana, DIAS_SEM, Etiqueta, fechaCorta, horasDec, MESES, rojo, Tabla, Tarjeta, tintaSobre, useCarga, useMensaje, Vacio,
+  api, Aviso, Avatar, Boton, Campo, diaSemana, DIAS_SEM, ESTADO_DIA, ETIQUETA_AUSENCIA, Etiqueta, fechaCorta, horasDec, MESES, rojo, Tabla, Tarjeta, tintaSobre, useCarga, useMensaje, Vacio,
 } from "../../asistencia/_ui";
-import { AnioSel } from "../../asistencia/cliente";
+import { AnioSel, Modal } from "../../asistencia/cliente";
 
 type Msg = ReturnType<typeof useMensaje>;
+type Aus = { id: string; userId: string; nombre: string; tipo: string; desde: string; hasta: string; dias: number; estado: string; motivo: string | null };
+const ICONO_AUS: Record<string, typeof Palmtree> = { vacaciones: Palmtree, baja_medica: HeartPulse, permiso_retribuido: Armchair, falta_justificada: CalendarOff, falta_injustificada: UserRoundX };
 type Turno = { id: string; nombre: string; color: string; inicio: string; fin: string; descansoMin: number; activo: boolean };
 
 // ─── Turnos y cuadrante ───────────────────────────────────────────────────────
@@ -30,6 +32,12 @@ export function Turnos({ msg }: { msg: Msg }) {
   const cuad = useCarga<{ cuadrante: { userId: string; fecha: string; turnoId: string }[] }>(`/api/asistencia/admin/cuadrante?desde=${desde}&hasta=${hasta}`);
   const [pincel, setPincel] = useState<string | null>("");
   const [copiando, setCopiando] = useState(false);
+  const [edit, setEdit] = useState<Turno | null>(null);
+  const [marcar, setMarcar] = useState(false);
+  const [verAus, setVerAus] = useState<Aus | null>(null);
+  const ausCarga = useCarga<{ ausencias: Aus[] }>(`/api/asistencia/ausencias?anio=${p.anio}`);
+  const ausencias = (ausCarga.datos?.ausencias ?? []).filter((a) => a.estado === "aprobada");
+  const ausDe = (uid: string, d: string) => ausencias.find((a) => a.userId === uid && a.desde <= d && d <= a.hasta);
 
   const todos = t.datos?.turnos ?? [];
   const activos = todos.filter((x) => x.activo);
@@ -43,6 +51,8 @@ export function Turnos({ msg }: { msg: Msg }) {
     try { await api("/api/asistencia/admin/turnos", { method: "POST", json: { ...f, descansoMin: Number(f.descansoMin) } }); setF({ ...f, nombre: "" }); t.recargar(); msg.ok("Turno creado"); } catch (e: any) { msg.error(e.message); }
   }
   async function pintar(userId: string, fecha: string) {
+    const aus = ausDe(userId, fecha);
+    if (aus) return setVerAus(aus);
     if (pincel === "") return msg.error("Elige primero un turno o «Quitar turno» arriba del cuadrante");
     const antes = mapa.get(`${userId}|${fecha}`);
     const nuevo = pincel === "quitar" ? null : pincel;
@@ -70,15 +80,16 @@ export function Turnos({ msg }: { msg: Msg }) {
 
   // Horas por persona y semana, y aviso si en lunes–viernes se mezclan turnos distintos.
   const resumen = (uid: string, lunes: string) => {
-    let min = 0; const usados = new Set<string>(); let alguno = false;
+    let min = 0; const usados = new Set<string>(); let alguno = false; let conAus = false;
     for (let i = 0; i < 7; i++) {
+      if (ausDe(uid, sumarDias(lunes, i))) { conAus = true; continue; }
       const tid = mapa.get(`${uid}|${sumarDias(lunes, i)}`);
       const tu = tid ? porId.get(tid) : undefined;
       if (!tu) continue;
       alguno = true; min += minTurno(tu);
       if (i < 5) usados.add(tu.id);
     }
-    return { min, mezcla: usados.size > 1, alguno };
+    return { min, mezcla: usados.size > 1, alguno: alguno || conAus, conAus };
   };
 
   return (
@@ -95,8 +106,13 @@ export function Turnos({ msg }: { msg: Msg }) {
         {!t.datos?.turnos.length ? <Vacio>Aún no hay turnos.</Vacio> : (
           <Tabla cabecera={["Turno", "Horario", "Descanso", "Horas", ""]} filas={t.datos.turnos.map((x) => [
             <span key="n" style={{ display: "inline-flex", gap: 8, alignItems: "center", opacity: x.activo ? 1 : 0.5 }}><span aria-hidden style={{ width: 14, height: 14, borderRadius: 5, background: x.color }} /><strong>{x.nombre}</strong>{!x.activo && <Etiqueta>Desactivado</Etiqueta>}</span>,
-            `${x.inicio} – ${x.fin}`, `${x.descansoMin} min`, horasDec(minTurno(x)),
-            <Boton key="a" tipo="fantasma" onClick={async () => { try { await api("/api/asistencia/admin/turnos", { method: "PUT", json: { ...x, activo: !x.activo } }); t.recargar(); } catch (e: any) { msg.error(e.message); } }}>{x.activo ? "Desactivar" : "Activar"}</Boton>,
+            <span key="h" style={{ display: "inline-flex", gap: 7, alignItems: "center" }}><Monitor size={15} color="#2456d6" aria-hidden />{x.inicio} – {x.fin}</span>,
+            <span key="d" style={{ display: "inline-flex", gap: 7, alignItems: "center" }}><Coffee size={15} color="#c47a0a" aria-hidden />{x.descansoMin ? `${x.descansoMin} min` : "Sin descanso"}</span>,
+            horasDec(minTurno(x)),
+            <span key="a" style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+              <Boton onClick={() => setEdit(x)}><Pencil size={14} />Editar</Boton>
+              <Boton tipo="fantasma" onClick={async () => { try { await api("/api/asistencia/admin/turnos", { method: "PUT", json: { ...x, activo: !x.activo } }); t.recargar(); } catch (e: any) { msg.error(e.message); } }}>{x.activo ? "Desactivar" : "Activar"}</Boton>
+            </span>,
           ])} />
         )}
       </Tarjeta>
@@ -104,27 +120,42 @@ export function Turnos({ msg }: { msg: Msg }) {
       <Tarjeta titulo="Cuadrante" acciones={<span style={{ display: "flex", gap: 6, alignItems: "center" }}><Boton tipo="suave" onClick={() => mover(-1)} titulo="Mes anterior"><ChevronLeft size={16} /></Boton><strong style={{ minWidth: 140, textAlign: "center", textTransform: "capitalize" }}>{MESES[p.mes - 1]} {p.anio}</strong><Boton tipo="suave" onClick={() => mover(1)} titulo="Mes siguiente"><ChevronRight size={16} /></Boton></span>}>
         {!rotativos.length ? <Vacio>Ninguna persona tiene jornada «Turnos rotativos». Cámbiala en Equipo y jornadas.</Vacio> : (
           <>
-            <p style={{ fontSize: 13, color: "var(--as-ink2)", marginBottom: 10 }}>1. Elige un turno. 2. Pulsa los días de cada persona para asignarlo.</p>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+              <p style={{ fontSize: 13, color: "var(--as-ink2)" }}>1. Elige un turno. 2. Pulsa los días de cada persona para asignarlo.</p>
+              <Boton onClick={() => setMarcar(true)}><HeartPulse size={15} />Marcar baja o días libres</Boton>
+            </div>
             <div role="group" aria-label="Pincel" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
               {activos.map((x) => (
                 <button key={x.id} onClick={() => setPincel(x.id)} aria-pressed={pincel === x.id} className="as-btn"
-                  style={{ background: x.color, color: tintaSobre(x.color), border: `2.5px solid ${pincel === x.id ? "#12141a" : "transparent"}`, boxShadow: pincel === x.id ? "0 0 0 3px #12141a22" : "none" }}>{x.nombre} · {x.inicio}–{x.fin}</button>
+                  style={{ background: x.color, color: tintaSobre(x.color), border: `2.5px solid ${pincel === x.id ? "#12141a" : "transparent"}`, boxShadow: pincel === x.id ? "0 0 0 3px #12141a22" : "none" }}><Monitor size={15} aria-hidden />{x.nombre} · {x.inicio}–{x.fin}</button>
               ))}
-              <button onClick={() => setPincel("quitar")} aria-pressed={pincel === "quitar"} className="as-btn as-btn-suave" style={{ borderColor: pincel === "quitar" ? "#12141a" : undefined }}>Quitar turno</button>
+              <button onClick={() => setPincel("quitar")} aria-pressed={pincel === "quitar"} className="as-btn as-btn-suave" style={{ borderColor: pincel === "quitar" ? "#12141a" : undefined }}><Armchair size={15} aria-hidden />Libre (descanso)</button>
             </div>
             <div className="as-scroll">
               <table style={{ borderCollapse: "separate", borderSpacing: 4, fontSize: 11 }}>
-                <thead><tr><th style={{ textAlign: "left", paddingRight: 12 }} scope="col">Persona</th>{fechas.map((d) => <th key={d} scope="col" style={{ fontWeight: 600, color: diaSemana(d) >= 5 ? rojo : "var(--as-ink3)", minWidth: 34 }}>{DIAS_SEM[diaSemana(d)][0].toUpperCase()}<br />{d.slice(8)}</th>)}</tr></thead>
+                <thead><tr><th style={{ textAlign: "left", paddingRight: 12 }} scope="col">Persona</th>{fechas.map((d) => <th key={d} scope="col" style={{ fontWeight: 600, color: diaSemana(d) >= 5 ? rojo : "var(--as-ink3)", minWidth: 38 }}>{DIAS_SEM[diaSemana(d)][0].toUpperCase()}<br />{d.slice(8)}</th>)}</tr></thead>
                 <tbody>
                   {rotativos.map((u) => (
                     <tr key={u.id}>
                       <th scope="row" style={{ textAlign: "left", whiteSpace: "nowrap", paddingRight: 12, fontSize: 13 }}><span style={{ display: "flex", gap: 8, alignItems: "center" }}><Avatar nombre={u.nombre} tam={26} />{u.nombre}</span></th>
                       {fechas.map((d) => {
                         const tu = porId.get(mapa.get(`${u.id}|${d}`) ?? "");
+                        const au = ausDe(u.id, d);
+                        if (au) {
+                          const e = ESTADO_DIA[au.tipo]; const I = ICONO_AUS[au.tipo] ?? Armchair;
+                          return (
+                            <td key={d}>
+                              <button onClick={() => setVerAus(au)} className="as-cell" title={`${ETIQUETA_AUSENCIA[au.tipo]} (${fechaCorta(au.desde)} – ${fechaCorta(au.hasta)})`} aria-label={`${u.nombre} ${fechaCorta(d)}: ${ETIQUETA_AUSENCIA[au.tipo]}`}
+                                style={{ width: 38, height: 38, borderRadius: 10, border: "none", background: e.fondo, color: e.tinta, display: "inline-flex", alignItems: "center", justifyContent: "center" }}><I size={18} aria-hidden /></button>
+                            </td>
+                          );
+                        }
                         return (
                           <td key={d}>
                             <button onClick={() => pintar(u.id, d)} aria-label={`${u.nombre} ${fechaCorta(d)}: ${tu ? tu.nombre : "sin turno"}`} title={tu ? `${tu.nombre} ${tu.inicio}–${tu.fin}` : "Sin turno"}
-                              className="as-cell" style={{ width: 34, height: 34, borderRadius: 9, border: tu ? "none" : "1.5px dashed #d3d6df", background: tu?.color ?? "#fff", color: tu ? tintaSobre(tu.color) : "#9aa0ae", fontWeight: 800, fontSize: 11 }}>{tu ? tu.nombre.replace(/^turno\s+/i, "")[0].toUpperCase() : ""}</button>
+                              className="as-cell" style={{ width: 38, height: 38, borderRadius: 10, border: tu ? "none" : "1.5px dashed #d3d6df", background: tu?.color ?? "#fff", color: tu ? tintaSobre(tu.color) : "#b4b8c4", fontWeight: 800, fontSize: 10, display: "inline-flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1, lineHeight: 1 }}>
+                              {tu ? <><Monitor size={14} aria-hidden /><span>{tu.nombre.replace(/^turno\s+/i, "").slice(0, 3).toUpperCase()}</span></> : <Armchair size={16} aria-hidden />}
+                            </button>
                           </td>
                         );
                       })}
@@ -178,10 +209,11 @@ export function Turnos({ msg }: { msg: Msg }) {
                       {semanas.map((l) => {
                         const r = resumen(u.id, l);
                         if (!r.alguno) return <td key={l} style={{ textAlign: "center", color: "var(--as-ink3)" }}>—</td>;
-                        const ok = Math.abs(r.min - contrato) <= 30;
+                        const ok = r.conAus || Math.abs(r.min - contrato) <= 30;
                         return (
                           <td key={l} style={{ textAlign: "center" }}>
                             <span className="as-num" style={{ fontWeight: 700, color: ok ? "#138a5b" : "#c47a0a" }}>{horasDec(r.min)}</span>
+                            {r.conAus && <div style={{ fontSize: 11, color: "var(--as-ink3)", marginTop: 2 }}>con ausencia</div>}
                             {r.mezcla && <div title="Esta semana mezcla turnos distintos de lunes a viernes" style={{ fontSize: 11, color: "#c47a0a", display: "flex", gap: 3, justifyContent: "center", alignItems: "center", marginTop: 2 }}><TriangleAlert size={12} aria-hidden />turnos mezclados</div>}
                           </td>
                         );
@@ -194,7 +226,96 @@ export function Turnos({ msg }: { msg: Msg }) {
           </div>
         </Tarjeta>
       )}
+      {marcar && <FormAusencia personas={(personas.datos?.personas ?? []).filter((x) => x.perfil.ficha)} cerrar={() => setMarcar(false)} listo={() => { setMarcar(false); ausCarga.recargar(); msg.ok("Ausencia registrada: esos días no cuentan como horas debidas"); }} />}
+      {verAus && <VerAusencia a={verAus} cerrar={() => setVerAus(null)} quitado={() => { setVerAus(null); ausCarga.recargar(); msg.ok("Ausencia quitada"); }} />}
+      {edit && <FormTurno turno={edit} cerrar={() => setEdit(null)} guardado={() => { setEdit(null); t.recargar(); cuad.recargar(); msg.ok("Turno guardado"); }} />}
     </div>
+  );
+}
+
+function FormAusencia({ personas, cerrar, listo }: { personas: { id: string; nombre: string }[]; cerrar: () => void; listo: () => void }) {
+  const hoy = new Date().toISOString().slice(0, 10);
+  const [f, setF] = useState({ userId: personas[0]?.id ?? "", tipo: "baja_medica", desde: hoy, hasta: hoy, motivo: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const dias = f.hasta >= f.desde ? Math.round((Date.parse(f.hasta) - Date.parse(f.desde)) / 86400000) + 1 : 0;
+  async function guardar() {
+    setError(null); setEnviando(true);
+    try { await api("/api/asistencia/ausencias", { method: "POST", json: { userId: f.userId, tipo: f.tipo, desde: f.desde, hasta: f.hasta, motivo: f.motivo.trim() || undefined, aprobar: true } }); listo(); }
+    catch (e: any) { setError(e.message); } finally { setEnviando(false); }
+  }
+  const opciones: [string, string][] = [["baja_medica", "Baja médica"], ["permiso_retribuido", "Día libre o permiso retribuido"], ["vacaciones", "Vacaciones"], ["falta_justificada", "Falta justificada"]];
+  return (
+    <Modal titulo="Marcar baja o días libres" cerrar={cerrar}>
+      <div style={{ display: "grid", gap: 14, marginTop: 8 }}>
+        <Campo etiqueta="Persona"><select value={f.userId} onChange={(e) => setF({ ...f, userId: e.target.value })}>{personas.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></Campo>
+        <Campo etiqueta="Qué es"><select value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })}>{opciones.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Campo>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <Campo etiqueta="Desde"><input type="date" value={f.desde} onChange={(e) => setF({ ...f, desde: e.target.value, hasta: f.hasta < e.target.value ? e.target.value : f.hasta })} /></Campo>
+          <Campo etiqueta="Hasta"><input type="date" value={f.hasta} min={f.desde} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></Campo>
+        </div>
+        <Campo etiqueta="Nota (opcional)"><input value={f.motivo} onChange={(e) => setF({ ...f, motivo: e.target.value })} maxLength={500} /></Campo>
+        {dias > 0 && <p style={{ fontSize: 13.5, color: "var(--as-ink2)" }}><strong>{dias}</strong> días naturales. Quedan aprobados al guardar, se ven en el calendario de la persona y <strong>no cuentan como horas debidas</strong>.</p>}
+        {f.tipo === "vacaciones" && <Aviso>Las vacaciones sí descuentan de los días de vacaciones de la persona.</Aviso>}
+        {error && <Aviso tipo="error">{error}</Aviso>}
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}><Boton onClick={cerrar}>Cancelar</Boton><Boton tipo="primario" onClick={guardar} deshabilitado={enviando || !f.userId || dias <= 0}>Guardar</Boton></div>
+      </div>
+    </Modal>
+  );
+}
+
+function VerAusencia({ a, cerrar, quitado }: { a: Aus; cerrar: () => void; quitado: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const I = ICONO_AUS[a.tipo] ?? Armchair; const e = ESTADO_DIA[a.tipo];
+  async function quitar() {
+    try { await api(`/api/asistencia/ausencias/${a.id}`, { method: "PATCH", json: { accion: "cancelar" } }); quitado(); } catch (x: any) { setError(x.message); }
+  }
+  return (
+    <Modal titulo={ETIQUETA_AUSENCIA[a.tipo]} cerrar={cerrar}>
+      <div style={{ display: "flex", gap: 14, alignItems: "center", marginTop: 8 }}>
+        <span aria-hidden style={{ width: 52, height: 52, borderRadius: 16, background: e.fondo, color: e.tinta, display: "inline-flex", alignItems: "center", justifyContent: "center" }}><I size={26} /></span>
+        <div><strong>{a.nombre}</strong><p style={{ fontSize: 14, color: "var(--as-ink2)" }}>{fechaCorta(a.desde)} – {fechaCorta(a.hasta)} · {a.dias} días</p></div>
+      </div>
+      {a.motivo && <p style={{ marginTop: 12, fontSize: 14 }}>{a.motivo}</p>}
+      <p style={{ marginTop: 12, fontSize: 13, color: "var(--as-ink2)" }}>Estos días no cuentan como horas debidas. Si te equivocaste, quítala y vuelve a marcarla.</p>
+      {error && <Aviso tipo="error">{error}</Aviso>}
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}><Boton onClick={cerrar}>Cerrar</Boton><Boton tipo="peligro" onClick={quitar}>Quitar ausencia</Boton></div>
+    </Modal>
+  );
+}
+
+function FormTurno({ turno, cerrar, guardado }: { turno: Turno; cerrar: () => void; guardado: () => void }) {
+  const [f, setF] = useState({ nombre: turno.nombre, color: turno.color, inicio: turno.inicio, fin: turno.fin, descansoMin: turno.descansoMin });
+  const [error, setError] = useState<string | null>(null);
+  const [guardando, setGuardando] = useState(false);
+  const horarioCambia = f.inicio !== turno.inicio || f.fin !== turno.fin || Number(f.descansoMin) !== turno.descansoMin;
+  const min = Math.max(0, aMin(f.fin) - aMin(f.inicio) - Number(f.descansoMin));
+  async function guardar() {
+    setError(null); setGuardando(true);
+    try { await api("/api/asistencia/admin/turnos", { method: "PUT", json: { id: turno.id, activo: turno.activo, ...f, nombre: f.nombre.trim(), descansoMin: Number(f.descansoMin) } }); guardado(); }
+    catch (e: any) { setError(e.message); } finally { setGuardando(false); }
+  }
+  return (
+    <Modal titulo={`Editar turno «${turno.nombre}»`} cerrar={cerrar}>
+      <div style={{ display: "grid", gap: 14, marginTop: 8 }}>
+        <Campo etiqueta="Nombre"><input value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} maxLength={60} /></Campo>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <Campo etiqueta="Entrada"><input type="time" value={f.inicio} onChange={(e) => setF({ ...f, inicio: e.target.value })} /></Campo>
+          <Campo etiqueta="Salida"><input type="time" value={f.fin} onChange={(e) => setF({ ...f, fin: e.target.value })} /></Campo>
+          <Campo etiqueta="Descanso (min)"><input type="number" min={0} max={240} value={f.descansoMin} onChange={(e) => setF({ ...f, descansoMin: Number(e.target.value) })} /></Campo>
+          <Campo etiqueta="Color"><input type="color" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} /></Campo>
+        </div>
+        <p style={{ fontSize: 13.5, color: "var(--as-ink2)" }}>Jornada del turno: <strong>{horasDec(min)}</strong></p>
+        {horarioCambia && (
+          <Aviso tipo="aviso">Cambiar el horario afecta a <strong>todos los días ya pintados con este turno</strong>, también los pasados: las horas previstas se recalculan. Los fichajes ya registrados no se modifican. Si solo quieres un horario nuevo a partir de hoy, crea otro turno y píntalo desde hoy.</Aviso>
+        )}
+        {error && <Aviso tipo="error">{error}</Aviso>}
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <Boton onClick={cerrar}>Cancelar</Boton>
+          <Boton tipo="primario" onClick={guardar} deshabilitado={guardando || !f.nombre.trim()}>Guardar cambios</Boton>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
