@@ -18,6 +18,12 @@ const pool = new Pool({
     connectionTimeoutMillis: 5000,
 });
 
+// Un fallo de conexión con la base de datos no debe tumbar el servidor entero (antes provocaba un reinicio
+// y el sistema "tiraba" a quien estuviera dentro). Se registra y la siguiente consulta abre una conexión nueva.
+pool.on("error", (err: Error) => {
+    console.error("[db] error en el pool de conexiones:", err?.message ?? String(err));
+});
+
 export const db = drizzle(pool, { schema: { ...schema, ...relations } });
 
 export type DB = typeof db;
