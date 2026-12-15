@@ -63,7 +63,7 @@ export function Fichar({ nombre }: { nombre: string }) {
       if (navigator.vibrate) navigator.vibrate(60);
     } catch (e: any) {
       const cancelado = e?.name === "NotAllowedError";
-      setError({ texto: cancelado ? "No se completó la verificación del móvil. Vuelve a escanear el QR e inténtalo de nuevo." : e.message, codigo: e.codigo });
+      setError({ texto: cancelado ? "No se completó la verificación. Si el móvil dijo que no tiene ninguna llave de acceso guardada, es que este móvil (o este navegador) aún no está registrado: regístralo y espera a que el administrador lo apruebe. Si solo cancelaste, vuelve a escanear el QR." : e.message, codigo: cancelado ? "dispositivo_invalido" : e.codigo });
       setFase("error");
     }
   }
