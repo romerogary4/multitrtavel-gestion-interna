@@ -216,6 +216,22 @@ export function Sidebar() {
         </div>
       </aside>
       <TodoPanel open={todoOpen} onClose={() => setTodoOpen(false)} />
+      {/* Burbuja flotante del chat interno */}
+      {!pathname.startsWith("/chat") && (
+        <Link href="/chat" aria-label={chatNoLeidos > 0 ? `Chat interno, ${chatNoLeidos} mensajes sin leer` : "Chat interno"} className="chat-burbuja">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.7-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 3.5 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z" /></svg>
+          {chatNoLeidos > 0 && <span className="chat-burbuja-n">{chatNoLeidos > 99 ? "99+" : chatNoLeidos}</span>}
+        </Link>
+      )}
+      <style>{`
+        .chat-burbuja{position:fixed;right:22px;bottom:22px;z-index:90;width:58px;height:58px;border-radius:99px;background:#c8102e;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px #c8102e55,0 2px 6px #0003;transition:transform .15s,box-shadow .15s;animation:burbujaEntra .5s cubic-bezier(.2,.9,.3,1.4)}
+        .chat-burbuja:hover{transform:scale(1.08) translateY(-2px);box-shadow:0 12px 30px #c8102e66,0 2px 8px #0003}
+        .chat-burbuja:focus-visible{outline:3px solid #16213a;outline-offset:3px}
+        .chat-burbuja-n{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:#16213a;color:#fff;font:700 12px/22px sans-serif;text-align:center;border:2px solid #fff}
+        @keyframes burbujaEntra{0%{transform:scale(0)}100%{transform:scale(1)}}
+        @media (max-width:820px){.chat-burbuja{right:14px;bottom:14px;width:52px;height:52px}}
+        @media (prefers-reduced-motion:reduce){.chat-burbuja{animation:none;transition:none}}
+      `}</style>
     </>
   );
 }
