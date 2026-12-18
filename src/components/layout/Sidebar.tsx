@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { NotificationBell } from "@/components/ui/NotificationBell";
 import { TodoPanel, useTareasBadge } from "@/components/ui/TodoPanel";
@@ -36,17 +36,34 @@ export function Sidebar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { pendientes: tareasPendientes, vencidas: tareasVencidas } = useTareasBadge();
   const [chatNoLeidos, setChatNoLeidos] = useState(0);
+  const [aviso, setAviso] = useState<{ id: string; convId: string; autor: string; texto: string; general: boolean } | null>(null);
+  const ultimoAviso = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     let vivo = true;
     const leer = () => {
       if (document.hidden || !enHorario()) return;
       fetch("/api/chat/no-leidos", { cache: "no-store" }).then(r => r.ok ? r.json() : null)
-        .then(d => { if (vivo && d && typeof d.n === "number") setChatNoLeidos(d.n); }).catch(() => {});
+        .then(d => {
+          if (!vivo || !d || typeof d.n !== "number") return;
+          setChatNoLeidos(d.n);
+          const u = d.ultimo as { id: string; convId: string; autor: string; texto: string; general: boolean } | null;
+          // La primera lectura solo fija el punto de partida: no se avisa de lo que ya estaba sin leer.
+          if (ultimoAviso.current === undefined) { ultimoAviso.current = u?.id ?? null; return; }
+          if (u && u.id !== ultimoAviso.current) {
+            ultimoAviso.current = u.id;
+            if (!window.location.pathname.startsWith("/chat")) setAviso(u);
+          }
+        }).catch(() => {});
     };
     leer();
-    const t = setInterval(leer, 15000);
+    const t = setInterval(leer, 10000);
     return () => { vivo = false; clearInterval(t); };
   }, [pathname]);
+  useEffect(() => {
+    if (!aviso) return;
+    const h = setTimeout(() => setAviso(null), 9000);
+    return () => clearTimeout(h);
+  }, [aviso]);
 
   // Cerrar sidebar al navegar en móvil
   useEffect(() => { setMobileOpen(false); }, [pathname]);
@@ -216,6 +233,19 @@ export function Sidebar() {
         </div>
       </aside>
       <TodoPanel open={todoOpen} onClose={() => setTodoOpen(false)} />
+      {/* Aviso emergente de mensaje nuevo */}
+      {aviso && !pathname.startsWith("/chat") && (
+        <div className="chat-aviso" role="status" aria-live="polite">
+          <Link href={`/chat?c=${aviso.convId}`} onClick={() => setAviso(null)} className="chat-aviso-cuerpo">
+            <span className="chat-aviso-av" aria-hidden="true">{aviso.autor.trim().split(/\s+/).slice(0, 2).map(p => p[0]?.toUpperCase()).join("")}</span>
+            <span className="chat-aviso-txt">
+              <b>{aviso.autor}{aviso.general ? " · Equipo" : ""}</b>
+              <span>{aviso.texto}</span>
+            </span>
+          </Link>
+          <button className="chat-aviso-x" onClick={() => setAviso(null)} aria-label="Cerrar aviso">×</button>
+        </div>
+      )}
       {/* Burbuja flotante del chat interno */}
       {!pathname.startsWith("/chat") && (
         <Link href="/chat" aria-label={chatNoLeidos > 0 ? `Chat interno, ${chatNoLeidos} mensajes sin leer` : "Chat interno"} className="chat-burbuja">
@@ -228,9 +258,18 @@ export function Sidebar() {
         .chat-burbuja:hover{transform:scale(1.08) translateY(-2px);box-shadow:0 12px 30px #c8102e66,0 2px 8px #0003}
         .chat-burbuja:focus-visible{outline:3px solid #16213a;outline-offset:3px}
         .chat-burbuja-n{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:#16213a;color:#fff;font:700 12px/22px sans-serif;text-align:center;border:2px solid #fff}
+        .chat-aviso{position:fixed;right:22px;bottom:94px;z-index:91;width:min(340px,calc(100vw - 28px));background:#fff;border:1px solid #e6e8ee;border-radius:18px 18px 6px 18px;box-shadow:0 14px 36px #16213a2e;display:flex;align-items:stretch;animation:avisoSube .45s cubic-bezier(.2,.9,.3,1.3)}
+        .chat-aviso-cuerpo{flex:1;min-width:0;display:flex;gap:11px;align-items:center;padding:12px 6px 12px 14px;text-decoration:none;color:#12141a}
+        .chat-aviso-av{flex:none;width:40px;height:40px;border-radius:99px;background:#16213a;color:#fff;display:flex;align-items:center;justify-content:center;font:700 14px sans-serif}
+        .chat-aviso-txt{min-width:0;display:flex;flex-direction:column;gap:2px;font-size:13.5px}
+        .chat-aviso-txt b{font-size:13.5px}
+        .chat-aviso-txt span{color:#5b6170;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .chat-aviso-x{flex:none;border:none;background:none;font-size:22px;color:#656b7a;cursor:pointer;padding:0 14px;border-radius:0 18px 6px 0}
+        @keyframes avisoSube{0%{opacity:0;transform:translateY(24px) scale(.9)}100%{opacity:1;transform:none}}
+        @media (max-width:820px){.chat-aviso{right:14px;bottom:78px}}
         @keyframes burbujaEntra{0%{transform:scale(0)}100%{transform:scale(1)}}
         @media (max-width:820px){.chat-burbuja{right:14px;bottom:14px;width:52px;height:52px}}
-        @media (prefers-reduced-motion:reduce){.chat-burbuja{animation:none;transition:none}}
+        @media (prefers-reduced-motion:reduce){.chat-burbuja,.chat-aviso{animation:none;transition:none}}
       `}</style>
     </>
   );

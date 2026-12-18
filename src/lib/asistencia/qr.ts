@@ -54,5 +54,6 @@ export async function consumirTokenQr(tx: Tx, token: string, userId: string, aho
 
 /** Limpieza: los tokens caducados hace más de un día ya no sirven para nada. */
 export async function purgarTokensCaducados(ex: Ejecutor, ahora = new Date()) {
-  await ex.delete(asistenciaQrToken).where(lt(asistenciaQrToken.expiraEn, new Date(ahora.getTime() - 86_400_000)));
+  // Solo los que nunca se usaron: los usados están enlazados a un fichaje (prueba de cómo se fichó) y no se borran.
+  await ex.delete(asistenciaQrToken).where(and(isNull(asistenciaQrToken.usadoEn), lt(asistenciaQrToken.expiraEn, new Date(ahora.getTime() - 86_400_000))));
 }

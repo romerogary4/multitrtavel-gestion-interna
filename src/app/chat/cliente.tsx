@@ -56,13 +56,13 @@ function breve(iso: string | null) {
   return new Date(iso).toLocaleDateString("es-ES", { timeZone: TZ, day: "2-digit", month: "2-digit" });
 }
 
-export function Chat() {
+export function Chat({ inicial = null }: { inicial?: string | null }) {
   const [datos, setDatos] = useState<{ yo: string; conversaciones: Conv[]; equipo: Persona[]; supervision: { id: string; nombre: string; ultimoTexto: string | null; ultimoEn: string | null }[] } | null>(null);
   const [resultados, setResultados] = useState<Resultado[]>([]);
   const [errorLista, setErrorLista] = useState<string | null>(null);
-  const [activa, setActiva] = useState<string | null>(null);
+  const [activa, setActiva] = useState<string | null>(inicial);
   const [buscar, setBuscar] = useState("");
-  const [vista, setVista] = useState<"lista" | "hilo">("lista");
+  const [vista, setVista] = useState<"lista" | "hilo">(inicial ? "hilo" : "lista");
 
   const cargarLista = useCallback(async () => {
     try { setDatos(await api("/api/chat/conversaciones")); setErrorLista(null); }
