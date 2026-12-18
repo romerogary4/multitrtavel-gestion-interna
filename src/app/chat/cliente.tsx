@@ -1,12 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Ban, Check, CheckCheck, Lock, MessageCircle, Pencil, Reply, Search, Send, Smile, SmilePlus, Undo2, Users, X } from "lucide-react";
+import { ArrowLeft, Ban, Check, CheckCheck, Lock, MessageCircle, Pencil, Paperclip, Eye, FileText, Reply, Search, Send, Smile, SmilePlus, Undo2, Users, X } from "lucide-react";
 import { Avatar, Contenedor, api } from "../asistencia/_ui";
 
 type Conv = { id: string; tipo: "general" | "directo"; otroId: string | null; nombre: string; ultimoTexto: string | null; ultimoAutorYo: boolean; ultimoEn: string | null; noLeidos: number };
 type Persona = { id: string; nombre: string; rol: string; image: string | null };
+type Adj = { id: string; nombre: string; mime: string; bytes: number };
+type Resultado = { id: string; convId: string; texto: string; creadoEn: string; autor: string; general: boolean };
 type Msg = {
+  gif: string | null; adjuntos: Adj[];
   id: string; autorId: string; autor: string; texto: string | null; creadoEn: string; editadoEn: string | null; retirado: boolean;
   responde: { id: string; autor: string; texto: string | null } | null;
   reacciones: Record<string, { n: number; yo: boolean }>;
@@ -53,7 +56,8 @@ function breve(iso: string | null) {
 }
 
 export function Chat() {
-  const [datos, setDatos] = useState<{ yo: string; conversaciones: Conv[]; equipo: Persona[] } | null>(null);
+  const [datos, setDatos] = useState<{ yo: string; conversaciones: Conv[]; equipo: Persona[]; supervision: { id: string; nombre: string; ultimoTexto: string | null; ultimoEn: string | null }[] } | null>(null);
+  const [resultados, setResultados] = useState<Resultado[]>([]);
   const [errorLista, setErrorLista] = useState<string | null>(null);
   const [activa, setActiva] = useState<string | null>(null);
   const [buscar, setBuscar] = useState("");
@@ -80,6 +84,13 @@ export function Chat() {
     }
   }, [datos, activa]);
 
+  useEffect(() => {
+    const t = buscar.trim();
+    if (t.length < 2) { setResultados([]); return; }
+    const h = setTimeout(() => { api<{ resultados: Resultado[] }>(`/api/chat/buscar?q=${encodeURIComponent(t)}`).then((r) => setResultados(r.resultados)).catch(() => setResultados([])); }, 300);
+    return () => clearTimeout(h);
+  }, [buscar]);
+
   async function abrirDirecto(p: Persona) {
     try {
       const r = await api<{ id: string }>("/api/chat/conversaciones", { method: "POST", json: { conUserId: p.id } });
@@ -88,7 +99,9 @@ export function Chat() {
     } catch { /* se mantiene la lista */ }
   }
 
-  const conv = datos?.conversaciones.find((c) => c.id === activa) ?? null;
+  const convPropia = datos?.conversaciones.find((c) => c.id === activa) ?? null;
+  const sup = datos?.supervision.find((c) => c.id === activa) ?? null;
+  const conv: (Conv & { lectura?: boolean }) | null = convPropia ?? (sup ? { id: sup.id, tipo: "directo", otroId: null, nombre: sup.nombre, ultimoTexto: null, ultimoAutorYo: false, ultimoEn: null, noLeidos: 0, lectura: true } : null);
   const q = buscar.trim().toLowerCase();
   const conversaciones = useMemo(() => {
     const l = (datos?.conversaciones ?? []).filter((c) => !q || c.nombre.toLowerCase().includes(q));
@@ -127,6 +140,16 @@ export function Chat() {
                 </span>
               </button>
             ))}
+            {resultados.length > 0 && <p className="ch-sec">Mensajes que coinciden</p>}
+            {resultados.map((r) => (
+              <button key={r.id} className="ch-item" onClick={() => { setActiva(r.convId); setVista("hilo"); }}>
+                <span className="ch-av-general ch-av-busca"><Search size={18} aria-hidden /></span>
+                <span className="ch-item-txt">
+                  <span className="ch-item-fila"><b>{r.autor}</b><time>{breve(r.creadoEn)}</time></span>
+                  <span className="ch-prev">{r.texto}</span>
+                </span>
+              </button>
+            ))}
             {sinChat.length > 0 && <p className="ch-sec">Empezar una conversación</p>}
             {sinChat.map((p) => (
               <button key={p.id} className="ch-item" onClick={() => abrirDirecto(p)}>
@@ -137,12 +160,26 @@ export function Chat() {
                 </span>
               </button>
             ))}
+            {(datos?.supervision.length ?? 0) > 0 && (
+              <>
+                <p className="ch-sec"><Eye size={13} aria-hidden /> Supervisión · solo lectura</p>
+                {datos!.supervision.filter((c) => !q || c.nombre.toLowerCase().includes(q)).map((c) => (
+                  <button key={c.id} className="ch-item" aria-current={c.id === activa} onClick={() => { setActiva(c.id); setVista("hilo"); }}>
+                    <span className="ch-av-general ch-av-sup"><Eye size={19} aria-hidden /></span>
+                    <span className="ch-item-txt">
+                      <span className="ch-item-fila"><b>{c.nombre}</b><time>{breve(c.ultimoEn)}</time></span>
+                      <span className="ch-prev">{c.ultimoTexto ?? "Aún no hay mensajes"}</span>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         </aside>
 
         <section className="ch-hilo" aria-label="Conversación">
           {conv && datos ? (
-            <Hilo key={conv.id} conv={conv} yo={datos.yo} onAtras={() => setVista("lista")} onCambio={cargarLista} />
+            <Hilo key={conv.id} conv={conv} lectura={!!conv.lectura} yo={datos.yo} onAtras={() => setVista("lista")} onCambio={cargarLista} />
           ) : (
             <div className="ch-nada">
               <span className="ch-nada-ico"><MessageCircle size={34} aria-hidden /></span>
@@ -156,7 +193,7 @@ export function Chat() {
   );
 }
 
-function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras: () => void; onCambio: () => void }) {
+function Hilo({ conv, lectura, yo, onAtras, onCambio }: { conv: Conv; lectura: boolean; yo: string; onAtras: () => void; onCambio: () => void }) {
   const [mensajes, setMensajes] = useState<Msg[]>([]);
   const [antiguos, setAntiguos] = useState<Msg[]>([]);
   const [hayMas, setHayMas] = useState(false);
@@ -171,6 +208,10 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
   const [retirando, setRetirando] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [archivos, setArchivos] = useState<File[]>([]);
+  const [gifs, setGifs] = useState<{ activo: boolean; abierto: boolean; q: string; lista: { id: string; url: string; titulo: string }[]; cargando: boolean }>({ activo: false, abierto: false, q: "", lista: [], cargando: false });
+  const inputArchivo = useRef<HTMLInputElement>(null);
+  const conocidos = useRef<Set<string> | null>(null);
   const [cat, setCat] = useState(0);
   const [fiesta, setFiesta] = useState(0);
   const fin = useRef<HTMLDivElement>(null);
@@ -179,9 +220,12 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
   const pegado = useRef(true);
   const ultimoVisto = useRef<string>("");
 
+  const primera = useRef(true);
   const cargar = useCallback(async () => {
     try {
-      const r = await api<{ mensajes: Msg[]; hayMas: boolean; otroLeidoHasta: string | null }>(`/api/chat/mensajes?conv=${conv.id}`);
+      const poll = primera.current ? "" : "&poll=1";
+      primera.current = false;
+      const r = await api<{ mensajes: Msg[]; hayMas: boolean; otroLeidoHasta: string | null }>(`/api/chat/mensajes?conv=${conv.id}${poll}`);
       setMensajes(r.mensajes); setOtroLeido(r.otroLeidoHasta); setError(null);
       setHayMas((h) => (cargado ? h : r.hayMas));
       setCargado(true);
@@ -197,6 +241,20 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conv.id]);
 
+  useEffect(() => {
+    if (lectura) return;
+    api<{ activo: boolean }>("/api/chat/gifs").then((r) => setGifs((g) => ({ ...g, activo: r.activo }))).catch(() => {});
+  }, [lectura]);
+  useEffect(() => {
+    if (!gifs.abierto) return;
+    setGifs((g) => ({ ...g, cargando: true }));
+    const h = setTimeout(() => {
+      api<{ gifs: { id: string; url: string; titulo: string }[] }>(`/api/chat/gifs?q=${encodeURIComponent(gifs.q)}`)
+        .then((r) => setGifs((g) => ({ ...g, lista: r.gifs, cargando: false }))).catch(() => setGifs((g) => ({ ...g, cargando: false })));
+    }, gifs.q ? 350 : 0);
+    return () => clearTimeout(h);
+  }, [gifs.abierto, gifs.q]);
+
   const todos = useMemo(() => {
     const m = new Map<string, Msg>();
     for (const x of antiguos) m.set(x.id, x);
@@ -207,7 +265,7 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
   // Marcar como leído cuando llegan mensajes ajenos con la pestaña visible.
   useEffect(() => {
     const ult = todos[todos.length - 1];
-    if (!ult || document.hidden) return;
+    if (!ult || document.hidden || lectura) return;
     if (ult.id === ultimoVisto.current) return;
     ultimoVisto.current = ult.id;
     api("/api/chat/leer", { method: "POST", json: { conv: conv.id } }).then(onCambio).catch(() => {});
@@ -234,12 +292,18 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
 
   async function enviar() {
     const t = texto.trim();
-    if (!t || enviando) return;
+    if ((!t && !archivos.length) || enviando) return;
     setEnviando(true);
     try {
       if (editando) {
         await api(`/api/chat/mensajes/${editando.id}`, { method: "PATCH", json: { texto: t } });
         setEditando(null);
+      } else if (archivos.length) {
+        const fd = new FormData();
+        fd.set("conv", conv.id); fd.set("texto", t); if (respondiendo) fd.set("respondeA", respondiendo.id);
+        archivos.forEach((f) => fd.append("archivo", f));
+        await api("/api/chat/adjuntos", { method: "POST", body: fd });
+        setArchivos([]); setRespondiendo(null); pegado.current = true;
       } else {
         await api("/api/chat/mensajes", { method: "POST", json: { conv: conv.id, texto: t, respondeA: respondiendo?.id ?? null } });
         if (/🎉|🥳|🎊|enhorabuena|felicidades|venta cerrada/i.test(t)) setFiesta((n) => n + 1);
@@ -250,6 +314,22 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
       await cargar(); onCambio();
     } catch (e: any) { setError(e?.message ?? "No se pudo enviar. Tu texto sigue aquí; vuelve a intentarlo."); }
     finally { setEnviando(false); area.current?.focus(); }
+  }
+
+  async function enviarGif(url: string) {
+    setGifs((g) => ({ ...g, abierto: false, q: "" }));
+    try {
+      await api("/api/chat/mensajes", { method: "POST", json: { conv: conv.id, texto: "", gifUrl: url, respondeA: respondiendo?.id ?? null } });
+      setRespondiendo(null); pegado.current = true; await cargar(); onCambio();
+    } catch (e: any) { setError(e?.message ?? "No se pudo enviar el GIF"); }
+  }
+
+  function añadirArchivos(lista: FileList | File[] | null) {
+    if (!lista) return;
+    const nuevos = [...lista].filter((f) => /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(f.type));
+    if (nuevos.length < [...lista].length) setError("Solo se admiten fotos (JPG, PNG, WebP, GIF) y PDF");
+    setArchivos((a) => [...a, ...nuevos].slice(0, 4));
+    area.current?.focus();
   }
 
   async function reaccionar(m: Msg, clave: string) {
@@ -278,6 +358,9 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
 
   const general = conv.tipo === "general";
   let diaPrev = "";
+  if (conocidos.current === null && cargado) conocidos.current = new Set(todos.map((m) => m.id));
+  const esNuevo = (id: string) => conocidos.current !== null && !conocidos.current.has(id);
+  useEffect(() => { if (conocidos.current) todos.forEach((m) => conocidos.current!.add(m.id)); }, [todos]);
 
   return (
     <>
@@ -286,7 +369,7 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
         {general ? <span className="ch-av-general"><Users size={20} aria-hidden /></span> : <Avatar nombre={conv.nombre} tam={44} />}
         <div>
           <h2>{conv.nombre}</h2>
-          <p>{general ? "Canal de todo el equipo" : "Conversación privada entre vosotros dos"}</p>
+          <p>{lectura ? "Solo lectura · consulta de auditoría registrada" : general ? "Canal de todo el equipo" : "Mensaje directo"}</p>
         </div>
       </header>
 
@@ -303,24 +386,37 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
         {todos.map((m, i) => {
           const dia = diaClave(m.creadoEn);
           const nuevoDia = dia !== diaPrev; diaPrev = dia;
-          const mio = m.autorId === yo;
+          const mio = !lectura && m.autorId === yo;
+          const mostrarAutor = general || lectura;
           const prev = todos[i - 1];
           const seguido = !nuevoDia && prev && prev.autorId === m.autorId && !prev.retirado && Date.parse(m.creadoEn) - Date.parse(prev.creadoEn) < 5 * 60_000;
           const visto = mio && !general && otroLeido && Date.parse(otroLeido) >= Date.parse(m.creadoEn);
           const reacs = Object.keys(m.reacciones);
           const grande = soloEmojis(m.texto);
           return (
-            <div key={m.id}>
+            <div key={m.id} className={esNuevo(m.id) ? "ch-entra" : undefined}>
               {nuevoDia && <div className="ch-dia"><span>{etiquetaDia(m.creadoEn)}</span></div>}
               <div className={`ch-fila ${mio ? "mio" : ""}${seguido ? " seguido" : ""}`}>
-                {!mio && general && (seguido ? <span style={{ width: 32 }} /> : <Avatar nombre={m.autor} tam={32} />)}
+                {!mio && mostrarAutor && (seguido ? <span style={{ width: 32 }} /> : <Avatar nombre={m.autor} tam={32} />)}
                 <div className="ch-col">
-                  {!mio && general && !seguido && <span className="ch-autor">{m.autor}</span>}
+                  {!mio && mostrarAutor && !seguido && <span className="ch-autor">{m.autor}</span>}
                   <div className={`ch-burbuja${grande ? " grande" : ""}${m.retirado ? " retirado" : ""}${sel === m.id ? " sel" : ""}`} onClick={() => setSel(sel === m.id ? null : m.id)}>
                     {m.responde && (
                       <div className="ch-cita"><b>{m.responde.autor}</b><span>{m.responde.texto ?? "Mensaje retirado"}</span></div>
                     )}
-                    {m.retirado ? <span className="ch-ret"><Ban size={14} aria-hidden /> Mensaje retirado</span> : <span className="ch-texto">{m.texto}</span>}
+                    {m.retirado ? <span className="ch-ret"><Ban size={14} aria-hidden /> Mensaje retirado</span> : (
+                      <>
+                        {m.gif && <img className="ch-gif" src={m.gif} alt="GIF" loading="lazy" />}
+                        {m.adjuntos.length > 0 && (
+                          <div className={`ch-adjs n${Math.min(m.adjuntos.length, 4)}`}>
+                            {m.adjuntos.map((a) => a.mime.startsWith("image/")
+                              ? <a key={a.id} href={`/api/chat/adjuntos/${a.id}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} aria-label={`Abrir foto ${a.nombre}`}><img src={`/api/chat/adjuntos/${a.id}`} alt={a.nombre} loading="lazy" /></a>
+                              : <a key={a.id} className="ch-pdf" href={`/api/chat/adjuntos/${a.id}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}><FileText size={22} aria-hidden /><span><b>{a.nombre}</b><i>{(a.bytes / 1024 < 1024 ? Math.round(a.bytes / 1024) + " KB" : (a.bytes / 1048576).toFixed(1) + " MB")}</i></span></a>)}
+                          </div>
+                        )}
+                        {m.texto && <span className="ch-texto">{m.texto}</span>}
+                      </>
+                    )}
                     <span className="ch-meta">
                       {m.editadoEn && !m.retirado && <i>editado</i>}
                       <time>{hora(m.creadoEn)}</time>
@@ -335,7 +431,7 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
                       })}
                     </div>
                   )}
-                  {!m.retirado && (
+                  {!m.retirado && !lectura && (
                     <div className="ch-acc" data-abierto={sel === m.id || reaccionando === m.id || retirando === m.id}>
                       {retirando === m.id ? (
                         <span className="ch-conf">¿Retirar este mensaje? El texto se conserva guardado.
@@ -363,6 +459,9 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
         <div ref={fin} />
       </div>
 
+      {lectura ? (
+        <footer className="ch-compo ch-solo"><Eye size={16} aria-hidden /> Estás consultando esta conversación para auditoría. No puedes escribir, reaccionar ni editar.</footer>
+      ) : (
       <footer className="ch-compo">
         {error && <p className="ch-err" role="alert">{error}</p>}
         {(respondiendo || editando) && (
@@ -382,22 +481,47 @@ function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras
             </div>
           </div>
         )}
-        {!picker && !texto && !editando && (
+        {archivos.length > 0 && (
+          <div className="ch-prevs">
+            {archivos.map((f, i) => (
+              <span key={i} className="ch-prev-arch">
+                {f.type.startsWith("image/") ? <img src={URL.createObjectURL(f)} alt="" /> : <FileText size={22} aria-hidden />}
+                <em>{f.name}</em>
+                <button onClick={() => setArchivos((a) => a.filter((_, j) => j !== i))} aria-label={`Quitar ${f.name}`}><X size={14} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        {gifs.abierto && (
+          <div className="ch-picker" role="dialog" aria-label="GIFs">
+            <div className="ch-gifbusca"><Search size={16} aria-hidden /><input autoFocus value={gifs.q} onChange={(e) => setGifs((g) => ({ ...g, q: e.target.value }))} placeholder="Busca un GIF: playa, aplausos, vacaciones…" aria-label="Buscar GIF" /></div>
+            <div className="ch-gifs">
+              {gifs.cargando && gifs.lista.length === 0 && <p className="ch-vacio">Buscando…</p>}
+              {gifs.lista.map((g) => <button key={g.id} onClick={() => enviarGif(g.url)} aria-label={g.titulo || "GIF"}><img src={g.url} alt="" loading="lazy" /></button>)}
+            </div>
+            <p className="ch-giphy">Con tecnología de GIPHY</p>
+          </div>
+        )}
+        {!picker && !texto && !editando && !archivos.length && !gifs.abierto && (
           <div className="ch-rapidas">
             {RAPIDAS.map((r) => <button key={r} onClick={() => insertar(r)}>{r}</button>)}
           </div>
         )}
         <div className="ch-campo">
-          <button className={`ch-emoji${picker ? " on" : ""}`} onClick={() => setPicker((p) => !p)} aria-label="Elegir emoji" aria-expanded={picker}><Smile size={22} /></button>
-          <textarea ref={area} rows={1} value={texto} onChange={alEscribir} maxLength={4000}
+          <button className={`ch-emoji${picker ? " on" : ""}`} onClick={() => { setPicker((p) => !p); setGifs((g) => ({ ...g, abierto: false })); }} aria-label="Elegir emoji" aria-expanded={picker}><Smile size={22} /></button>
+          {!editando && <button className="ch-emoji" onClick={() => inputArchivo.current?.click()} aria-label="Adjuntar foto o PDF"><Paperclip size={21} /></button>}
+          <input ref={inputArchivo} type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" onChange={(e) => { añadirArchivos(e.target.files); e.target.value = ""; }} />
+          {gifs.activo && !editando && <button className={`ch-emoji ch-gifbtn${gifs.abierto ? " on" : ""}`} onClick={() => { setGifs((g) => ({ ...g, abierto: !g.abierto })); setPicker(false); }} aria-label="Enviar un GIF" aria-expanded={gifs.abierto}>GIF</button>}
+          <textarea ref={area} rows={1} value={texto} onChange={alEscribir} maxLength={4000} onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length) { e.preventDefault(); añadirArchivos(fs); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); enviar(); } }}
             placeholder={general ? "Escribe al equipo…" : `Escribe a ${conv.nombre.split(" ")[0]}…`} aria-label="Mensaje" />
-          <button className="ch-enviar" onClick={enviar} disabled={!texto.trim() || enviando} aria-label={editando ? "Guardar cambio" : "Enviar"}>
+          <button className={`ch-enviar${enviando ? " volando" : ""}`} onClick={enviar} disabled={(!texto.trim() && !archivos.length) || enviando} aria-label={editando ? "Guardar cambio" : "Enviar"}>
             {editando ? <Check size={20} /> : <Send size={19} />}
           </button>
         </div>
         <p className="ch-pie"><Lock size={12} aria-hidden /> Nada se borra. Si editas o retiras un mensaje, el original queda guardado.</p>
       </footer>
+      )}
     </>
   );
 }
@@ -515,6 +639,37 @@ const CSS = `
 .ch-rapidas{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px;scrollbar-width:none}
 .ch-rapidas button{flex:none;border:1.5px solid var(--as-line);background:#fff;border-radius:99px;padding:7px 13px;font-size:13px;font-weight:600;color:var(--as-ink2);cursor:pointer;transition:transform .12s,background .15s}
 .ch-rapidas button:hover{background:#fff4d6;border-color:#f5c44a;transform:translateY(-1px)}
+@keyframes chentra{0%{opacity:0;transform:translateY(14px) scale(.96)}60%{transform:translateY(-2px) scale(1.01)}100%{opacity:1;transform:none}}
+.ch-entra{animation:chentra .38s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes chvuela{0%{transform:translate(0,0) rotate(0)}100%{transform:translate(18px,-18px) rotate(25deg);opacity:0}}
+.ch-enviar.volando svg{animation:chvuela .35s ease-in}
+@keyframes chlat{0%,100%{box-shadow:0 0 0 0 #c8102e55}50%{box-shadow:0 0 0 6px #c8102e00}}
+.ch-nl{animation:chlat 2s ease-in-out infinite}
+.ch-cab-hilo{background:linear-gradient(90deg,#fff 60%,#fff6f7)}
+.ch-av-busca{background:#e9ebf1;color:var(--as-ink2)}
+.ch-av-sup{background:#fff4d6;color:#a86a00}
+.ch-sec{display:flex;align-items:center;gap:6px}
+.ch-solo{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--as-ink2);background:#fff9e8}
+.ch-gif{display:block;max-width:100%;border-radius:12px;margin-bottom:4px}
+.ch-adjs{display:grid;gap:4px;margin-bottom:5px}
+.ch-adjs.n1{grid-template-columns:1fr}.ch-adjs.n2,.ch-adjs.n3,.ch-adjs.n4{grid-template-columns:1fr 1fr}
+.ch-adjs img{display:block;width:100%;max-height:300px;object-fit:cover;border-radius:12px;background:#e9ebf1;transition:transform .15s}
+.ch-adjs a:hover img{transform:scale(1.02)}
+.ch-pdf{display:flex!important;align-items:center;gap:10px;grid-column:1/-1;background:#0000000f;border-radius:12px;padding:10px 12px;color:inherit;text-decoration:none}
+.ch-pdf span{display:flex;flex-direction:column;min-width:0}.ch-pdf b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ch-pdf i{font-style:normal;font-size:11.5px;opacity:.7}
+.ch-prevs{display:flex;gap:8px;overflow-x:auto;margin-bottom:10px}
+.ch-prev-arch{position:relative;flex:none;display:flex;align-items:center;gap:8px;border:1px solid var(--as-line);border-radius:12px;padding:6px 30px 6px 6px;background:#f7f8fa;max-width:200px}
+.ch-prev-arch img{width:44px;height:44px;object-fit:cover;border-radius:8px}
+.ch-prev-arch em{font-style:normal;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-prev-arch button{position:absolute;top:4px;right:4px;border:none;background:#fff;border-radius:99px;width:22px;height:22px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.ch-gifbtn{font-weight:800;font-size:12px;letter-spacing:.04em}
+.ch-gifbusca{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--as-line);color:var(--as-ink3)}
+.ch .ch-gifbusca input{border:none!important;box-shadow:none!important;min-height:34px;padding:0!important}
+.ch-gifs{columns:3;column-gap:6px;padding:8px;max-height:230px;overflow-y:auto}
+.ch-gifs button{display:block;width:100%;border:none;padding:0;margin-bottom:6px;background:#e9ebf1;border-radius:10px;overflow:hidden;cursor:pointer;break-inside:avoid;transition:transform .12s}
+.ch-gifs button:hover{transform:scale(1.04)}
+.ch-gifs img{display:block;width:100%}
+.ch-giphy{font-size:10.5px;color:var(--as-ink3);text-align:right;padding:0 12px 6px}
 @media (max-width:820px){
   .ch{grid-template-columns:1fr;height:calc(100dvh - 92px);border-radius:18px}
   .ch[data-vista=lista] .ch-hilo{display:none}

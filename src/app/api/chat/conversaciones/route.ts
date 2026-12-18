@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { ruta, json, fallo, leerJson } from "@/lib/asistencia/servidor";
-import { claveDirecto, iso } from "@/lib/chat/servidor";
+import { claveDirecto, esSupervisor, iso } from "@/lib/chat/servidor";
 
 // GET: conversaciones de la persona (general + directos) con último mensaje y no leídos, y el equipo para iniciar chats.
 export const GET = ruta({}, async ({ session }) => {
@@ -29,8 +29,26 @@ export const GET = ruta({}, async ({ session }) => {
       noLeidos: c.no_leidos,
     };
   });
+  let supervision: any[] = [];
+  if (esSupervisor(session.user.email)) {
+    const t = await db.execute(sql`
+      SELECT c.id, c.clave, lm.texto AS ultimo_texto, lm.creado_en AS ultimo_en, lm.retirado_en AS ultimo_retirado
+      FROM chat_conversacion c
+      LEFT JOIN LATERAL (SELECT texto, creado_en, retirado_en FROM chat_mensaje WHERE conversacion_id = c.id ORDER BY creado_en DESC LIMIT 1) lm ON true
+      WHERE c.tipo = 'directo' AND NOT (${uid} = ANY(string_to_array(c.clave, '|')))
+      ORDER BY lm.creado_en DESC NULLS LAST`);
+    const todos = await db.execute(sql`SELECT id, name FROM "user"`);
+    const nom = new Map((todos.rows as any[]).map((u) => [u.id, u.name as string]));
+    supervision = (t.rows as any[]).map((c) => ({
+      id: c.id,
+      nombre: c.clave.split("|").map((x: string) => nom.get(x) ?? "Persona").join(" ↔ "),
+      ultimoTexto: c.ultimo_retirado ? "Mensaje retirado" : c.ultimo_texto,
+      ultimoEn: iso(c.ultimo_en),
+    }));
+  }
   return json({
     yo: uid,
+    supervision,
     conversaciones: lista,
     equipo: (equipo.rows as any[]).filter((u) => u.id !== uid).map((u) => ({ id: u.id, nombre: u.nombre, rol: u.rol, image: u.image ?? null })),
   });

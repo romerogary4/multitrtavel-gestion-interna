@@ -16,12 +16,21 @@ export function idValido(id: string | null | undefined): string {
 }
 
 /** Devuelve la conversación solo si la persona puede verla. */
-export async function conversacionDe(convId: string, userId: string): Promise<Conv> {
+export async function conversacionDe(convId: string, userId: string, opts?: { supervisor?: boolean; lectura?: boolean }): Promise<Conv & { supervision: boolean }> {
   const r = await db.execute(sql`SELECT id, tipo, clave FROM chat_conversacion WHERE id = ${convId}::uuid`);
   const c = r.rows[0] as Conv | undefined;
   if (!c) throw new Corte(fallo("Conversación no encontrada", 404));
-  if (c.tipo === "directo" && !c.clave.split("|").includes(userId)) throw new Corte(fallo("No tienes acceso a esta conversación", 403));
-  return c;
+  let supervision = false;
+  if (c.tipo === "directo" && !c.clave.split("|").includes(userId)) {
+    // La administración puede CONSULTAR (nunca escribir) los chats de otras personas; cada consulta se audita.
+    if (opts?.lectura && opts.supervisor) supervision = true;
+    else throw new Corte(fallo("No tienes acceso a esta conversación", 403));
+  }
+  return { ...c, supervision };
 }
+
+/** Único usuario que puede consultar (solo lectura) los chats ajenos, para auditoría. */
+export const SUPERVISOR_EMAIL = (process.env.CHAT_SUPERVISOR_EMAIL || "admin@multitravel.es").toLowerCase();
+export const esSupervisor = (email?: string | null) => !!email && email.toLowerCase() === SUPERVISOR_EMAIL;
 
 export const claveDirecto = (a: string, b: string) => [a, b].sort().join("|");

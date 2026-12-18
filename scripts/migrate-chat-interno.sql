@@ -91,3 +91,25 @@ CREATE TRIGGER chat_mensaje_campos_fijos BEFORE UPDATE ON chat_mensaje FOR EACH 
 
 -- Canal general
 INSERT INTO chat_conversacion (tipo, clave) VALUES ('general', 'general') ON CONFLICT (clave) DO NOTHING;
+
+-- ─── Fase 2: fotos, archivos, GIFs ───────────────────────────────────────────
+ALTER TABLE chat_mensaje ADD COLUMN IF NOT EXISTS gif_url text;
+ALTER TABLE chat_mensaje DROP CONSTRAINT IF EXISTS chat_mensaje_texto_check;
+ALTER TABLE chat_mensaje DROP CONSTRAINT IF EXISTS chat_mensaje_texto_largo;
+ALTER TABLE chat_mensaje ADD CONSTRAINT chat_mensaje_texto_largo CHECK (char_length(texto) <= 4000);
+
+CREATE TABLE IF NOT EXISTS chat_adjunto (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  mensaje_id  uuid NOT NULL REFERENCES chat_mensaje(id),
+  ruta        text NOT NULL,          -- nombre del archivo en la carpeta privada (nunca se borra)
+  nombre      text NOT NULL,
+  mime        text NOT NULL,
+  bytes       integer NOT NULL,
+  creado_en   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_adjunto_msg_idx ON chat_adjunto (mensaje_id);
+
+DROP TRIGGER IF EXISTS chat_adjunto_no_borrar ON chat_adjunto;
+CREATE TRIGGER chat_adjunto_no_borrar BEFORE DELETE ON chat_adjunto FOR EACH ROW EXECUTE FUNCTION chat_no_borrar();
+DROP TRIGGER IF EXISTS chat_adjunto_no_modificar ON chat_adjunto;
+CREATE TRIGGER chat_adjunto_no_modificar BEFORE UPDATE ON chat_adjunto FOR EACH ROW EXECUTE FUNCTION chat_version_inmutable();
