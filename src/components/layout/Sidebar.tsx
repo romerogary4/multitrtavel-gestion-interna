@@ -8,6 +8,7 @@ import { useState, useEffect } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { NotificationBell } from "@/components/ui/NotificationBell";
 import { TodoPanel, useTareasBadge } from "@/components/ui/TodoPanel";
+import { enHorario } from "@/lib/horario";
 
 const navItems = [
   { href: "/dashboard", label: "Dashboard", emoji: "🏠", adminOnly: false, agenteVisible: true },
@@ -38,7 +39,7 @@ export function Sidebar() {
   useEffect(() => {
     let vivo = true;
     const leer = () => {
-      if (document.hidden) return;
+      if (document.hidden || !enHorario()) return;
       fetch("/api/chat/no-leidos", { cache: "no-store" }).then(r => r.ok ? r.json() : null)
         .then(d => { if (vivo && d && typeof d.n === "number") setChatNoLeidos(d.n); }).catch(() => {});
     };

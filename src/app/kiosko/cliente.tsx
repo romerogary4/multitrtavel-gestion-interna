@@ -1,5 +1,6 @@
 "use client";
 
+import { enHorario, HORARIO_TEXTO } from "@/lib/horario";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderSVG } from "uqr";
 import { Coffee, LogIn, LogOut, Play, Smartphone, WifiOff } from "lucide-react";
@@ -27,6 +28,7 @@ export function Kiosko() {
   const [codigo, setCodigo] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sinRed, setSinRed] = useState(false);
+  const [fuera, setFuera] = useState(false);
   const [svg, setSvg] = useState("");
   const [nombre, setNombre] = useState("");
   const [hora, setHora] = useState("");
@@ -37,6 +39,8 @@ export function Kiosko() {
   const ultimoQr = useRef(0);
 
   const nuevoQr = useCallback(async () => {
+    if (!enHorario()) { setFuera(true); return; }
+    setFuera(false);
     try {
       const r = await api<{ url: string; nombre: string }>("/api/asistencia/kiosko/qr");
       setNombre(r.nombre);
@@ -80,7 +84,7 @@ export function Kiosko() {
     pinta();
     const reloj = setInterval(pinta, 500);
     const sondeo = setInterval(async () => {
-      if (document.hidden) return;
+      if (document.hidden || !enHorario()) return;
       try {
         const e = await api<Estado>("/api/asistencia/kiosko/estado");
         setUltimos(e.ultimos);
@@ -176,6 +180,7 @@ export function Kiosko() {
             </ul>
           )}
 
+          {fuera && <p role="status" style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "#f4f4f6e6", color: "#16213a", fontSize: 22, fontWeight: 700, textAlign: "center", padding: 24, zIndex: 20 }}>Fuera de horario. El fichaje vuelve a abrirse a las {HORARIO_TEXTO.slice(0, 5)}.</p>}
           {sinRed && <p role="alert" style={{ position: "absolute", bottom: 16, left: 0, right: 0, textAlign: "center", color: "#9d0c24", fontSize: 14, display: "flex", gap: 8, justifyContent: "center", alignItems: "center" }}><WifiOff size={16} aria-hidden />Sin conexión con el servidor. Reintentando…</p>}
           <p style={{ position: "absolute", bottom: 10, right: 16, fontSize: 11, color: "#b4b8c4" }}>{nombre}</p>
 

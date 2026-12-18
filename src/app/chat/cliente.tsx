@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Ban, Check, CheckCheck, Lock, MessageCircle, Pencil, Paperclip, Eye, FileText, Reply, Search, Send, Smile, SmilePlus, Undo2, Users, X } from "lucide-react";
 import { Avatar, Contenedor, api } from "../asistencia/_ui";
+import { enHorario } from "@/lib/horario";
 
 type Conv = { id: string; tipo: "general" | "directo"; otroId: string | null; nombre: string; ultimoTexto: string | null; ultimoAutorYo: boolean; ultimoEn: string | null; noLeidos: number };
 type Persona = { id: string; nombre: string; rol: string; image: string | null };
@@ -70,7 +71,7 @@ export function Chat() {
 
   useEffect(() => {
     cargarLista();
-    const t = setInterval(() => { if (!document.hidden) cargarLista(); }, 8000);
+    const t = setInterval(() => { if (!document.hidden && enHorario()) cargarLista(); }, 8000);
     const v = () => { if (!document.hidden) cargarLista(); };
     document.addEventListener("visibilitychange", v);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", v); };
@@ -234,7 +235,7 @@ function Hilo({ conv, lectura, yo, onAtras, onCambio }: { conv: Conv; lectura: b
 
   useEffect(() => {
     cargar();
-    const t = setInterval(() => { if (!document.hidden) cargar(); }, 4000);
+    const t = setInterval(() => { if (!document.hidden && enHorario()) cargar(); }, 4000);
     const v = () => { if (!document.hidden) cargar(); };
     document.addEventListener("visibilitychange", v);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", v); };

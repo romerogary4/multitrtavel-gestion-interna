@@ -7,6 +7,7 @@ import {
   api, Aviso, Avatar, Boton, Campo, Contenedor, diaSemana, DIAS_SEM, ESTADO_DIA, Etiqueta, EtiquetaEstado, ETIQUETA_AUSENCIA, ETIQUETA_EVENTO,
   fechaCorta, hm, hmCorto, horasDec, Kpi, MESES, Pestanas, rojo, Tabla, Tarjeta, Titulo, useCarga, useMensaje, Vacio,
 } from "./_ui";
+import { enHorario } from "@/lib/horario";
 
 type Estado = {
   ficha: boolean; estado: "fuera" | "trabajando" | "en_pausa"; hoy: { id: string; tipo: string; hora: string; origen: string }[]; fechaHoy: string;
@@ -43,7 +44,7 @@ export function MiAsistencia({ nombre, userId }: { nombre: string; userId: strin
   // El contador de «hoy» se mantiene al día sin tener que recargar la página.
   useEffect(() => {
     if (tab !== "hoy") return;
-    const id = setInterval(() => { if (!document.hidden) est.recargar(); }, 60_000);
+    const id = setInterval(() => { if (!document.hidden && enHorario()) est.recargar(); }, 60_000);
     return () => clearInterval(id);
   }, [tab, est.recargar]);
 

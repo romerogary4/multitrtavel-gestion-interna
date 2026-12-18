@@ -9,6 +9,7 @@ import {
 } from "../../asistencia/_ui";
 import { Modal } from "../../asistencia/cliente";
 import { Turnos, PausasFestivos, Tablets } from "./panel2";
+import { enHorario } from "@/lib/horario";
 
 type Tab = "ahora" | "pendientes" | "equipo" | "turnos" | "calendario" | "tablets" | "auditoria";
 
@@ -47,7 +48,7 @@ type Ahora = { hoy: string; ahora: string; personas: { id: string; nombre: strin
 function Ahora() {
   const a = useCarga<Ahora>("/api/asistencia/admin/ahora");
   useEffect(() => {
-    const id = setInterval(() => { if (!document.hidden) a.recargar(); }, 30_000);
+    const id = setInterval(() => { if (!document.hidden && enHorario()) a.recargar(); }, 30_000);
     return () => clearInterval(id);
   }, [a.recargar]);
   if (a.error) return <Aviso tipo="error">{a.error}</Aviso>;

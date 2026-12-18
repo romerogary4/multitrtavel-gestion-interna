@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { enHorario } from "@/lib/horario";
 
 interface Notif {
     id: string;
@@ -81,7 +82,7 @@ export function NotificationBell({ asMenuItem = false }: { asMenuItem?: boolean 
     useEffect(() => {
         cargar();
         // Polling cada 30 segundos
-        const interval = setInterval(cargar, 30000);
+        const interval = setInterval(() => { if (!document.hidden && enHorario()) cargar(); }, 30000);
         return () => clearInterval(interval);
     }, []);
 

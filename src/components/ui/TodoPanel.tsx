@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useSession } from "@/lib/auth-client";
+import { enHorario } from "@/lib/horario";
 
 interface Tarea {
     id: string;
@@ -413,7 +414,7 @@ export function useTareasBadge() {
 
     useEffect(() => {
         cargar();
-        const interval = setInterval(cargar, 60000); // cada minuto
+        const interval = setInterval(() => { if (!document.hidden && enHorario()) cargar(); }, 60000); // cada minuto, solo en horario
         return () => clearInterval(interval);
     }, []);
 

@@ -7,6 +7,7 @@ import { cargarContexto, personasQueFichan, resumenDe } from "@/lib/asistencia/c
 import { crearNotificacion } from "@/lib/notificaciones";
 import { diaSemanaISO, hoyMadrid, instanteDesdeMadrid, horaMadrid } from "@/lib/asistencia/tiempo";
 import { estadoDesdeUltimo } from "@/lib/asistencia/estado";
+import { enHorario } from "@/lib/horario";
 
 /**
  * Tarea periódica (cron del servidor cada 10 minutos). Genera dos avisos, sin repetirlos en el día:
@@ -25,6 +26,8 @@ function secretoValido(recibido: string | null) {
 
 export const POST = rutaAbierta(async (req) => {
   if (!secretoValido(req.headers.get("x-cron-secret"))) return fallo("No autorizado", 401);
+  // De noche no se toca la base de datos: así Neon puede suspenderse y no consume cómputo.
+  if (!enHorario()) return json({ omitido: "fuera de horario" });
   const ahora = new Date();
   const hoy = hoyMadrid(ahora);
   const inicioHoy = instanteDesdeMadrid(hoy);
