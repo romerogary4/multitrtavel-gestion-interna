@@ -17,6 +17,7 @@ const navItems = [
   { href: "/servicios-especiales", label: "Servicios especiales", emoji: "⭐", adminOnly: false, agenteVisible: true },
   { href: "/documentacion", label: "Documentación", emoji: "📄", adminOnly: false, agenteVisible: true },
   { href: "/asistencia", label: "Mi asistencia", emoji: "🕒", adminOnly: false, agenteVisible: true },
+  { href: "/chat", label: "Chat interno", emoji: "💬", adminOnly: false, agenteVisible: true },
   { href: "/reportes", label: "Reportes", emoji: "📊", adminOnly: true, agenteVisible: false },
   { href: "/cuadre-diario", label: "Cuadre diario", emoji: "📋", adminOnly: true, agenteVisible: false },
   { href: "/paquetes", label: "Paquetes", emoji: "✈️", adminOnly: true, agenteVisible: false },
@@ -33,6 +34,18 @@ export function Sidebar() {
   const [todoOpen, setTodoOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { pendientes: tareasPendientes, vencidas: tareasVencidas } = useTareasBadge();
+  const [chatNoLeidos, setChatNoLeidos] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    const leer = () => {
+      if (document.hidden) return;
+      fetch("/api/chat/no-leidos", { cache: "no-store" }).then(r => r.ok ? r.json() : null)
+        .then(d => { if (vivo && d && typeof d.n === "number") setChatNoLeidos(d.n); }).catch(() => {});
+    };
+    leer();
+    const t = setInterval(leer, 15000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [pathname]);
 
   // Cerrar sidebar al navegar en móvil
   useEffect(() => { setMobileOpen(false); }, [pathname]);
@@ -49,7 +62,7 @@ export function Sidebar() {
 
   const filtered = navItems.filter(i => esAdmin ? !i.adminOnly || true : i.agenteVisible);
   const mainNav = filtered.filter(i => ["/dashboard", "/clientes", "/clientes/nuevo"].includes(i.href));
-  const gestionNav = filtered.filter(i => ["/servicios-especiales", "/documentacion", "/asistencia", "/reportes"].includes(i.href));
+  const gestionNav = filtered.filter(i => ["/servicios-especiales", "/documentacion", "/asistencia", "/chat", "/reportes"].includes(i.href));
   const adminNav = filtered.filter(i => ["/cuadre-diario", "/paquetes", "/admin/agentes", "/admin/asistencia", "/admin/servicios"].includes(i.href));
 
   return (
@@ -105,7 +118,7 @@ export function Sidebar() {
           {gestionNav.length > 0 && (
             <>
               <p className="nav-section-label">Gestión</p>
-              {gestionNav.map(i => <NavItem key={i.href} item={i} pathname={String(pathname)} />)}
+              {gestionNav.map(i => <NavItem key={i.href} item={i} pathname={String(pathname)} badge={i.href === "/chat" ? (chatNoLeidos || undefined) : undefined} />)}
             </>
           )}
 

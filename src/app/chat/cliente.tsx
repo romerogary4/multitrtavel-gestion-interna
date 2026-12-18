@@ -1,0 +1,529 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Ban, Check, CheckCheck, Lock, MessageCircle, Pencil, Reply, Search, Send, Smile, SmilePlus, Undo2, Users, X } from "lucide-react";
+import { Avatar, Contenedor, api } from "../asistencia/_ui";
+
+type Conv = { id: string; tipo: "general" | "directo"; otroId: string | null; nombre: string; ultimoTexto: string | null; ultimoAutorYo: boolean; ultimoEn: string | null; noLeidos: number };
+type Persona = { id: string; nombre: string; rol: string; image: string | null };
+type Msg = {
+  id: string; autorId: string; autor: string; texto: string | null; creadoEn: string; editadoEn: string | null; retirado: boolean;
+  responde: { id: string; autor: string; texto: string | null } | null;
+  reacciones: Record<string, { n: number; yo: boolean }>;
+};
+
+const REACCIONES = ["👍", "❤️", "😂", "🎉", "🙏", "👀", "✅"];
+
+const CATEGORIAS: { nombre: string; icono: string; emojis: string[] }[] = [
+  { nombre: "Caras", icono: "😀", emojis: "😀 😃 😄 😁 😆 😅 😂 🤣 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 😎 🤓 🥳 😏 🤗 🤭 🤔 🫡 😐 🙄 😬 😴 🤤 😮‍💨 😢 😭 😤 😡 🥺 😱 🤯 🥵 🥶 🤒".split(" ") },
+  { nombre: "Gestos", icono: "👍", emojis: "👍 👎 👏 🙌 🙏 🤝 💪 👌 🤞 ✌️ 🤟 🤘 👋 🫶 ☝️ 👉 👈 🤙 ✍️ 🫰 🤌 💅".split(" ") },
+  { nombre: "Viajes", icono: "✈️", emojis: "✈️ 🛫 🛬 🧳 🌴 🏖️ 🏝️ ☀️ 🌅 🗺️ 🧭 🚢 🛳️ 🚆 🚗 🏨 🛎️ 🎫 🛂 📸 🌍 🗼 🗽 🏰 🍹 🍕 🍷 ⛱️ 🤿 🏔️".split(" ") },
+  { nombre: "Fiesta", icono: "🎉", emojis: "🎉 🎊 🥂 🍾 🎈 🎁 🏆 🥇 🌟 ✨ 💥 🔥 🚀 💯 🎂 🎶 💃 🕺 🍀 🌈".split(" ") },
+  { nombre: "Corazones", icono: "❤️", emojis: "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💖 💕 💞 💘 😻 💌".split(" ") },
+  { nombre: "Oficina", icono: "💼", emojis: "💼 📞 📱 💻 🖥️ 📄 📎 📅 ⏰ ✅ ❌ ⚠️ 💶 💳 🧾 📌 🔔 ☕ 🥐 🍽️".split(" ") },
+];
+
+const RAPIDAS = ["👍 Hecho", "✈️ ¡Venta cerrada!", "☕ ¿Café?", "🙏 Gracias", "🎉 ¡Enhorabuena!", "👀 Lo miro ahora"];
+
+/** Mensaje de solo emojis (hasta 3): se muestra grande y sin burbuja. */
+const soloEmojis = (t: string | null) => {
+  if (!t) return false;
+  const x = t.replace(/\s/g, "");
+  if (!x || /[\p{L}\p{N}]/u.test(x)) return false;
+  return [...new Intl.Segmenter("es", { granularity: "grapheme" }).segment(x)].length <= 3;
+};
+
+const TZ = "Europe/Madrid";
+const hora = (iso: string) => new Date(iso).toLocaleTimeString("es-ES", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+const diaClave = (iso: string) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: TZ });
+function etiquetaDia(iso: string) {
+  const k = diaClave(iso);
+  const hoy = diaClave(new Date().toISOString());
+  const ayer = diaClave(new Date(Date.now() - 864e5).toISOString());
+  if (k === hoy) return "Hoy";
+  if (k === ayer) return "Ayer";
+  return new Date(iso).toLocaleDateString("es-ES", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" });
+}
+function breve(iso: string | null) {
+  if (!iso) return "";
+  const k = diaClave(iso);
+  if (k === diaClave(new Date().toISOString())) return hora(iso);
+  if (k === diaClave(new Date(Date.now() - 864e5).toISOString())) return "Ayer";
+  return new Date(iso).toLocaleDateString("es-ES", { timeZone: TZ, day: "2-digit", month: "2-digit" });
+}
+
+export function Chat() {
+  const [datos, setDatos] = useState<{ yo: string; conversaciones: Conv[]; equipo: Persona[] } | null>(null);
+  const [errorLista, setErrorLista] = useState<string | null>(null);
+  const [activa, setActiva] = useState<string | null>(null);
+  const [buscar, setBuscar] = useState("");
+  const [vista, setVista] = useState<"lista" | "hilo">("lista");
+
+  const cargarLista = useCallback(async () => {
+    try { setDatos(await api("/api/chat/conversaciones")); setErrorLista(null); }
+    catch (e: any) { setErrorLista(e?.message ?? "No se pudo cargar el chat"); }
+  }, []);
+
+  useEffect(() => {
+    cargarLista();
+    const t = setInterval(() => { if (!document.hidden) cargarLista(); }, 8000);
+    const v = () => { if (!document.hidden) cargarLista(); };
+    document.addEventListener("visibilitychange", v);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", v); };
+  }, [cargarLista]);
+
+  // Al abrir por primera vez en pantallas anchas, entra directo al canal general.
+  useEffect(() => {
+    if (datos && !activa && typeof window !== "undefined" && window.innerWidth > 820) {
+      const g = datos.conversaciones.find((c) => c.tipo === "general");
+      if (g) setActiva(g.id);
+    }
+  }, [datos, activa]);
+
+  async function abrirDirecto(p: Persona) {
+    try {
+      const r = await api<{ id: string }>("/api/chat/conversaciones", { method: "POST", json: { conUserId: p.id } });
+      await cargarLista();
+      setActiva(r.id); setVista("hilo");
+    } catch { /* se mantiene la lista */ }
+  }
+
+  const conv = datos?.conversaciones.find((c) => c.id === activa) ?? null;
+  const q = buscar.trim().toLowerCase();
+  const conversaciones = useMemo(() => {
+    const l = (datos?.conversaciones ?? []).filter((c) => !q || c.nombre.toLowerCase().includes(q));
+    return l.sort((a, b) => (a.tipo === "general" ? -1 : b.tipo === "general" ? 1 : (b.ultimoEn ?? "").localeCompare(a.ultimoEn ?? "")));
+  }, [datos, q]);
+  const sinChat = useMemo(() => {
+    const con = new Set((datos?.conversaciones ?? []).map((c) => c.otroId));
+    return (datos?.equipo ?? []).filter((p) => !con.has(p.id) && (!q || p.nombre.toLowerCase().includes(q)));
+  }, [datos, q]);
+
+  return (
+    <Contenedor>
+      <style>{CSS}</style>
+      <div className="ch" data-vista={vista}>
+        <aside className="ch-lista" aria-label="Conversaciones">
+          <div className="ch-cab">
+            <h1>Chat interno</h1>
+            <p><Lock size={13} aria-hidden /> Los mensajes se conservan siempre</p>
+            <label className="ch-busca">
+              <Search size={16} aria-hidden />
+              <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar persona o chat" aria-label="Buscar persona o chat" />
+            </label>
+          </div>
+          <div className="ch-scroll">
+            {errorLista && !datos && <p className="ch-vacio">{errorLista}</p>}
+            {!datos && !errorLista && <p className="ch-vacio">Cargando…</p>}
+            {conversaciones.map((c) => (
+              <button key={c.id} className="ch-item" aria-current={c.id === activa} onClick={() => { setActiva(c.id); setVista("hilo"); }}>
+                {c.tipo === "general" ? <span className="ch-av-general"><Users size={20} aria-hidden /></span> : <Avatar nombre={c.nombre} tam={44} />}
+                <span className="ch-item-txt">
+                  <span className="ch-item-fila"><b>{c.nombre}</b><time>{breve(c.ultimoEn)}</time></span>
+                  <span className="ch-item-fila">
+                    <span className="ch-prev">{c.ultimoTexto ? `${c.ultimoAutorYo ? "Tú: " : ""}${c.ultimoTexto}` : "Aún no hay mensajes"}</span>
+                    {c.noLeidos > 0 && <span className="ch-nl" aria-label={`${c.noLeidos} sin leer`}>{c.noLeidos > 99 ? "99+" : c.noLeidos}</span>}
+                  </span>
+                </span>
+              </button>
+            ))}
+            {sinChat.length > 0 && <p className="ch-sec">Empezar una conversación</p>}
+            {sinChat.map((p) => (
+              <button key={p.id} className="ch-item" onClick={() => abrirDirecto(p)}>
+                <Avatar nombre={p.nombre} tam={44} />
+                <span className="ch-item-txt">
+                  <span className="ch-item-fila"><b>{p.nombre}</b></span>
+                  <span className="ch-prev">{p.rol === "administrador" ? "Administración" : "Agente"}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        <section className="ch-hilo" aria-label="Conversación">
+          {conv && datos ? (
+            <Hilo key={conv.id} conv={conv} yo={datos.yo} onAtras={() => setVista("lista")} onCambio={cargarLista} />
+          ) : (
+            <div className="ch-nada">
+              <span className="ch-nada-ico"><MessageCircle size={34} aria-hidden /></span>
+              <h2>Elige una conversación</h2>
+              <p>Habla con todo el equipo o con una persona. Nada de lo que escribas se borra.</p>
+            </div>
+          )}
+        </section>
+      </div>
+    </Contenedor>
+  );
+}
+
+function Hilo({ conv, yo, onAtras, onCambio }: { conv: Conv; yo: string; onAtras: () => void; onCambio: () => void }) {
+  const [mensajes, setMensajes] = useState<Msg[]>([]);
+  const [antiguos, setAntiguos] = useState<Msg[]>([]);
+  const [hayMas, setHayMas] = useState(false);
+  const [otroLeido, setOtroLeido] = useState<string | null>(null);
+  const [cargado, setCargado] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [texto, setTexto] = useState("");
+  const [respondiendo, setRespondiendo] = useState<Msg | null>(null);
+  const [editando, setEditando] = useState<Msg | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [reaccionando, setReaccionando] = useState<string | null>(null);
+  const [retirando, setRetirando] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const [cat, setCat] = useState(0);
+  const [fiesta, setFiesta] = useState(0);
+  const fin = useRef<HTMLDivElement>(null);
+  const caja = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const pegado = useRef(true);
+  const ultimoVisto = useRef<string>("");
+
+  const cargar = useCallback(async () => {
+    try {
+      const r = await api<{ mensajes: Msg[]; hayMas: boolean; otroLeidoHasta: string | null }>(`/api/chat/mensajes?conv=${conv.id}`);
+      setMensajes(r.mensajes); setOtroLeido(r.otroLeidoHasta); setError(null);
+      setHayMas((h) => (cargado ? h : r.hayMas));
+      setCargado(true);
+    } catch (e: any) { setError(e?.message ?? "No se pudieron cargar los mensajes"); setCargado(true); }
+  }, [conv.id, cargado]);
+
+  useEffect(() => {
+    cargar();
+    const t = setInterval(() => { if (!document.hidden) cargar(); }, 4000);
+    const v = () => { if (!document.hidden) cargar(); };
+    document.addEventListener("visibilitychange", v);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", v); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conv.id]);
+
+  const todos = useMemo(() => {
+    const m = new Map<string, Msg>();
+    for (const x of antiguos) m.set(x.id, x);
+    for (const x of mensajes) m.set(x.id, x);
+    return [...m.values()].sort((a, b) => a.creadoEn.localeCompare(b.creadoEn));
+  }, [antiguos, mensajes]);
+
+  // Marcar como leído cuando llegan mensajes ajenos con la pestaña visible.
+  useEffect(() => {
+    const ult = todos[todos.length - 1];
+    if (!ult || document.hidden) return;
+    if (ult.id === ultimoVisto.current) return;
+    ultimoVisto.current = ult.id;
+    api("/api/chat/leer", { method: "POST", json: { conv: conv.id } }).then(onCambio).catch(() => {});
+  }, [todos, conv.id, onCambio]);
+
+  // Mantener el final a la vista si la persona ya estaba abajo.
+  useEffect(() => { if (pegado.current) fin.current?.scrollIntoView({ block: "end" }); }, [todos.length, cargado]);
+
+  function alScroll() {
+    const c = caja.current; if (!c) return;
+    pegado.current = c.scrollHeight - c.scrollTop - c.clientHeight < 120;
+  }
+
+  async function masAntiguos() {
+    const primero = todos[0]; if (!primero) return;
+    const alto = caja.current?.scrollHeight ?? 0;
+    pegado.current = false;
+    try {
+      const r = await api<{ mensajes: Msg[]; hayMas: boolean }>(`/api/chat/mensajes?conv=${conv.id}&antes=${encodeURIComponent(primero.creadoEn)}`);
+      setAntiguos((a) => [...r.mensajes, ...a]); setHayMas(r.hayMas);
+      requestAnimationFrame(() => { if (caja.current) caja.current.scrollTop = caja.current.scrollHeight - alto; });
+    } catch (e: any) { setError(e?.message ?? "No se pudieron cargar los anteriores"); }
+  }
+
+  async function enviar() {
+    const t = texto.trim();
+    if (!t || enviando) return;
+    setEnviando(true);
+    try {
+      if (editando) {
+        await api(`/api/chat/mensajes/${editando.id}`, { method: "PATCH", json: { texto: t } });
+        setEditando(null);
+      } else {
+        await api("/api/chat/mensajes", { method: "POST", json: { conv: conv.id, texto: t, respondeA: respondiendo?.id ?? null } });
+        if (/🎉|🥳|🎊|enhorabuena|felicidades|venta cerrada/i.test(t)) setFiesta((n) => n + 1);
+        setRespondiendo(null); pegado.current = true;
+      }
+      setTexto(""); setError(null);
+      if (area.current) area.current.style.height = "auto";
+      await cargar(); onCambio();
+    } catch (e: any) { setError(e?.message ?? "No se pudo enviar. Tu texto sigue aquí; vuelve a intentarlo."); }
+    finally { setEnviando(false); area.current?.focus(); }
+  }
+
+  async function reaccionar(m: Msg, clave: string) {
+    setReaccionando(null);
+    try { await api(`/api/chat/mensajes/${m.id}/reaccion`, { method: "POST", json: { clave } }); await cargar(); } catch { /* se reintenta al pulsar de nuevo */ }
+  }
+
+  async function retirar(m: Msg) {
+    setRetirando(null);
+    try { await api(`/api/chat/mensajes/${m.id}`, { method: "PATCH", json: { retirar: true } }); await cargar(); onCambio(); }
+    catch (e: any) { setError(e?.message ?? "No se pudo retirar"); }
+  }
+
+  function insertar(e: string) {
+    const el = area.current;
+    const ini = el?.selectionStart ?? texto.length, fin2 = el?.selectionEnd ?? texto.length;
+    setTexto(texto.slice(0, ini) + e + texto.slice(fin2));
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(ini + e.length, ini + e.length); });
+  }
+
+  function alEscribir(e: React.ChangeEvent<HTMLTextAreaElement>) {
+    setTexto(e.target.value);
+    e.target.style.height = "auto";
+    e.target.style.height = Math.min(e.target.scrollHeight, 140) + "px";
+  }
+
+  const general = conv.tipo === "general";
+  let diaPrev = "";
+
+  return (
+    <>
+      <header className="ch-cab-hilo">
+        <button className="ch-atras" onClick={onAtras} aria-label="Volver a las conversaciones"><ArrowLeft size={20} /></button>
+        {general ? <span className="ch-av-general"><Users size={20} aria-hidden /></span> : <Avatar nombre={conv.nombre} tam={44} />}
+        <div>
+          <h2>{conv.nombre}</h2>
+          <p>{general ? "Canal de todo el equipo" : "Conversación privada entre vosotros dos"}</p>
+        </div>
+      </header>
+
+      {fiesta > 0 && <Confeti key={fiesta} />}
+      <div className="ch-msgs" ref={caja} onScroll={alScroll} role="log" aria-live="polite" aria-label="Mensajes">
+        {hayMas && <button className="ch-mas" onClick={masAntiguos}>Cargar mensajes anteriores</button>}
+        {!cargado && <p className="ch-vacio">Cargando…</p>}
+        {cargado && todos.length === 0 && !error && (
+          <div className="ch-nada ch-nada-chico">
+            <span className="ch-nada-ico"><MessageCircle size={28} aria-hidden /></span>
+            <p>{general ? "Aún no hay mensajes. Escribe el primero para todo el equipo." : `Escribe a ${conv.nombre.split(" ")[0]}. Solo vosotros dos veréis esta conversación.`}</p>
+          </div>
+        )}
+        {todos.map((m, i) => {
+          const dia = diaClave(m.creadoEn);
+          const nuevoDia = dia !== diaPrev; diaPrev = dia;
+          const mio = m.autorId === yo;
+          const prev = todos[i - 1];
+          const seguido = !nuevoDia && prev && prev.autorId === m.autorId && !prev.retirado && Date.parse(m.creadoEn) - Date.parse(prev.creadoEn) < 5 * 60_000;
+          const visto = mio && !general && otroLeido && Date.parse(otroLeido) >= Date.parse(m.creadoEn);
+          const reacs = Object.keys(m.reacciones);
+          const grande = soloEmojis(m.texto);
+          return (
+            <div key={m.id}>
+              {nuevoDia && <div className="ch-dia"><span>{etiquetaDia(m.creadoEn)}</span></div>}
+              <div className={`ch-fila ${mio ? "mio" : ""}${seguido ? " seguido" : ""}`}>
+                {!mio && general && (seguido ? <span style={{ width: 32 }} /> : <Avatar nombre={m.autor} tam={32} />)}
+                <div className="ch-col">
+                  {!mio && general && !seguido && <span className="ch-autor">{m.autor}</span>}
+                  <div className={`ch-burbuja${grande ? " grande" : ""}${m.retirado ? " retirado" : ""}${sel === m.id ? " sel" : ""}`} onClick={() => setSel(sel === m.id ? null : m.id)}>
+                    {m.responde && (
+                      <div className="ch-cita"><b>{m.responde.autor}</b><span>{m.responde.texto ?? "Mensaje retirado"}</span></div>
+                    )}
+                    {m.retirado ? <span className="ch-ret"><Ban size={14} aria-hidden /> Mensaje retirado</span> : <span className="ch-texto">{m.texto}</span>}
+                    <span className="ch-meta">
+                      {m.editadoEn && !m.retirado && <i>editado</i>}
+                      <time>{hora(m.creadoEn)}</time>
+                      {mio && !general && !m.retirado && (visto ? <CheckCheck size={14} className="visto" aria-label="Visto" /> : <Check size={14} aria-label="Enviado" />)}
+                    </span>
+                  </div>
+                  {reacs.length > 0 && (
+                    <div className="ch-reacs">
+                      {reacs.map((r) => {
+                        const e = m.reacciones[r];
+                        return <button key={r} className={e.yo ? "yo" : ""} onClick={() => reaccionar(m, r)} aria-label={`Reacción ${r}: ${e.n}`} aria-pressed={e.yo}><span className="ch-emo">{r}</span>{e.n > 1 && <b>{e.n}</b>}</button>;
+                      })}
+                    </div>
+                  )}
+                  {!m.retirado && (
+                    <div className="ch-acc" data-abierto={sel === m.id || reaccionando === m.id || retirando === m.id}>
+                      {retirando === m.id ? (
+                        <span className="ch-conf">¿Retirar este mensaje? El texto se conserva guardado.
+                          <button onClick={() => retirar(m)}>Retirar</button><button onClick={() => setRetirando(null)}>Cancelar</button></span>
+                      ) : (
+                        <>
+                          <button onClick={() => { setRespondiendo(m); setEditando(null); area.current?.focus(); }} aria-label="Responder" title="Responder"><Reply size={15} /></button>
+                          <button onClick={() => setReaccionando(reaccionando === m.id ? null : m.id)} aria-label="Reaccionar" title="Reaccionar"><SmilePlus size={15} /></button>
+                          {mio && <button onClick={() => { setEditando(m); setRespondiendo(null); setTexto(m.texto ?? ""); area.current?.focus(); }} aria-label="Editar" title="Editar"><Pencil size={15} /></button>}
+                          {mio && <button onClick={() => setRetirando(m.id)} aria-label="Retirar" title="Retirar"><Undo2 size={15} /></button>}
+                          {reaccionando === m.id && (
+                            <span className="ch-pop">
+                              {REACCIONES.map((r) => <button key={r} onClick={() => reaccionar(m, r)} aria-label={`Reaccionar ${r}`}>{r}</button>)}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        <div ref={fin} />
+      </div>
+
+      <footer className="ch-compo">
+        {error && <p className="ch-err" role="alert">{error}</p>}
+        {(respondiendo || editando) && (
+          <div className="ch-ctx">
+            {editando ? <Pencil size={15} aria-hidden /> : <Reply size={15} aria-hidden />}
+            <span><b>{editando ? "Editando tu mensaje" : `Respondiendo a ${respondiendo!.autor}`}</b>{!editando && <em>{respondiendo!.texto ?? "Mensaje retirado"}</em>}</span>
+            <button onClick={() => { setRespondiendo(null); setEditando(null); setTexto(""); }} aria-label="Cancelar"><X size={16} /></button>
+          </div>
+        )}
+        {picker && (
+          <div className="ch-picker" role="dialog" aria-label="Emojis">
+            <div className="ch-cats">
+              {CATEGORIAS.map((c, i) => <button key={c.nombre} className={i === cat ? "on" : ""} onClick={() => setCat(i)} aria-label={c.nombre} title={c.nombre}>{c.icono}</button>)}
+            </div>
+            <div className="ch-grid">
+              {CATEGORIAS[cat].emojis.map((e) => <button key={e} onClick={() => insertar(e)} aria-label={e}>{e}</button>)}
+            </div>
+          </div>
+        )}
+        {!picker && !texto && !editando && (
+          <div className="ch-rapidas">
+            {RAPIDAS.map((r) => <button key={r} onClick={() => insertar(r)}>{r}</button>)}
+          </div>
+        )}
+        <div className="ch-campo">
+          <button className={`ch-emoji${picker ? " on" : ""}`} onClick={() => setPicker((p) => !p)} aria-label="Elegir emoji" aria-expanded={picker}><Smile size={22} /></button>
+          <textarea ref={area} rows={1} value={texto} onChange={alEscribir} maxLength={4000}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); enviar(); } }}
+            placeholder={general ? "Escribe al equipo…" : `Escribe a ${conv.nombre.split(" ")[0]}…`} aria-label="Mensaje" />
+          <button className="ch-enviar" onClick={enviar} disabled={!texto.trim() || enviando} aria-label={editando ? "Guardar cambio" : "Enviar"}>
+            {editando ? <Check size={20} /> : <Send size={19} />}
+          </button>
+        </div>
+        <p className="ch-pie"><Lock size={12} aria-hidden /> Nada se borra. Si editas o retiras un mensaje, el original queda guardado.</p>
+      </footer>
+    </>
+  );
+}
+
+function Confeti() {
+  const col = ["#c8102e", "#16213a", "#f5a623", "#2456d6", "#138a5b", "#7a3fd1"];
+  const piezas = useMemo(() => Array.from({ length: 36 }, (_, i) => ({ i, x: Math.random() * 100, d: Math.random() * 0.4, t: 1.4 + Math.random() * 1.2, c: col[i % col.length], r: Math.random() * 360 })), []);
+  return <div className="ch-confeti" aria-hidden>{piezas.map((p) => <span key={p.i} style={{ left: p.x + "%", background: p.c, animationDelay: p.d + "s", animationDuration: p.t + "s", transform: `rotate(${p.r}deg)` }} />)}</div>;
+}
+
+const CSS = `
+.ch{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 72px);min-height:520px;background:#fff;border:1px solid var(--as-line);border-radius:22px;overflow:hidden}
+.ch button{font-family:inherit}
+.ch-lista{display:flex;flex-direction:column;border-right:1px solid var(--as-line);min-height:0;background:#fff}
+.ch-cab{padding:20px 18px 12px}
+.ch-cab h1{font-size:22px;font-weight:800;letter-spacing:-.03em}
+.ch-cab p{display:flex;align-items:center;gap:6px;color:var(--as-ink3);font-size:12.5px;margin:4px 0 14px}
+.ch-busca{display:flex;align-items:center;gap:8px;border:1.5px solid var(--as-line);border-radius:12px;padding:0 12px;background:#f7f8fa;color:var(--as-ink3)}
+.ch-busca:focus-within{border-color:var(--as-red);background:#fff;box-shadow:0 0 0 3px #c8102e1f}
+.ch .ch-busca input{border:none!important;background:transparent!important;box-shadow:none!important;min-height:40px;padding:0!important}
+.ch-scroll{flex:1;overflow-y:auto;padding:4px 8px 12px}
+.ch-sec{font-size:12px;font-weight:700;color:var(--as-ink3);padding:16px 10px 6px}
+.ch-item{display:flex;gap:12px;align-items:center;width:100%;border:none;background:transparent;text-align:left;padding:10px;border-radius:14px;cursor:pointer;transition:background .15s}
+.ch-item:hover{background:#f3f4f7}
+.ch-item[aria-current=true]{background:#eef0f6}
+.ch-item-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ch-item-fila{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ch-item-fila b{font-size:14.5px;font-weight:700;color:var(--as-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-item-fila time{font-size:11.5px;color:var(--as-ink3);flex:none}
+.ch-prev{font-size:13px;color:var(--as-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ch-nl{flex:none;background:var(--as-red);color:#fff;border-radius:99px;font-size:11px;font-weight:700;padding:2px 7px;min-width:20px;text-align:center}
+.ch-av-general{flex:none;width:44px;height:44px;border-radius:99px;background:var(--as-navy);color:#fff;display:inline-flex;align-items:center;justify-content:center}
+.ch-vacio{color:var(--as-ink3);font-size:13.5px;text-align:center;padding:24px 12px}
+.ch-hilo{display:flex;flex-direction:column;min-width:0;min-height:0;background:#f6f7fa}
+.ch-cab-hilo{display:flex;align-items:center;gap:12px;padding:14px 20px;background:#fff;border-bottom:1px solid var(--as-line)}
+.ch-cab-hilo h2{font-size:16px;font-weight:800;letter-spacing:-.02em}
+.ch-cab-hilo p{font-size:12.5px;color:var(--as-ink3);margin-top:2px}
+.ch-atras{display:none;border:none;background:transparent;cursor:pointer;color:var(--as-ink);width:40px;height:40px;border-radius:12px;align-items:center;justify-content:center}
+.ch-msgs{flex:1;overflow-y:auto;padding:18px 22px 8px;display:flex;flex-direction:column;gap:0}
+.ch-mas{align-self:center;border:1.5px solid var(--as-line);background:#fff;border-radius:99px;padding:8px 16px;font-size:13px;font-weight:600;color:var(--as-ink2);cursor:pointer;margin-bottom:12px}
+.ch-mas:hover{background:#f3f4f7}
+.ch-dia{display:flex;justify-content:center;margin:16px 0 10px}
+.ch-dia span{background:#e9ebf1;color:var(--as-ink2);font-size:12px;font-weight:600;border-radius:99px;padding:4px 12px;text-transform:capitalize}
+.ch-fila{display:flex;gap:8px;align-items:flex-end;margin-top:10px}
+.ch-fila.seguido{margin-top:3px}
+.ch-fila.mio{justify-content:flex-end}
+.ch-col{display:flex;flex-direction:column;max-width:min(560px,78%);min-width:0}
+.ch-fila.mio .ch-col{align-items:flex-end}
+.ch-autor{font-size:12px;font-weight:700;color:var(--as-ink2);margin:0 4px 3px}
+.ch-burbuja{position:relative;background:#fff;border:1px solid var(--as-line);border-radius:18px 18px 18px 6px;padding:9px 13px 7px;cursor:pointer;word-break:break-word;box-shadow:0 1px 0 #0000000a}
+.ch-fila.mio .ch-burbuja{background:var(--as-navy);border-color:var(--as-navy);color:#fff;border-radius:18px 18px 6px 18px}
+.ch-texto{white-space:pre-wrap;font-size:14.5px;line-height:1.45}
+.ch-meta{display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:3px;font-size:11px;color:var(--as-ink3)}
+.ch-meta i{font-style:normal}
+.ch-fila.mio .ch-meta{color:#ffffffb3}
+.ch-meta .visto{color:#7fb0ff}
+.ch-burbuja.retirado{background:#f0f1f5;border-style:dashed;color:var(--as-ink3);box-shadow:none}
+.ch-fila.mio .ch-burbuja.retirado{background:#e9ebf1;border-color:var(--as-line);color:var(--as-ink3)}
+.ch-fila.mio .ch-burbuja.retirado .ch-meta{color:var(--as-ink3)}
+.ch-ret{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-style:italic}
+.ch-cita{display:flex;flex-direction:column;gap:1px;border-left:3px solid var(--as-red);background:#0000000a;border-radius:8px;padding:5px 9px;margin-bottom:6px;font-size:12.5px}
+.ch-fila.mio .ch-cita{background:#ffffff1f;border-left-color:#ff8a9b}
+.ch-cita b{font-weight:700}
+.ch-cita span{opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+.ch-reacs{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
+.ch-emo{font-size:15px;line-height:1}
+.ch-reacs button{display:inline-flex;align-items:center;gap:4px;animation:chpop .25s ease-out;border:1px solid var(--as-line);background:#fff;border-radius:99px;padding:3px 9px;font-size:12px;font-weight:600;color:var(--as-ink2);cursor:pointer}
+.ch-reacs button.yo{background:var(--as-red-soft);border-color:#f1c3c9;color:var(--as-red)}
+.ch-acc{display:none;align-items:center;gap:2px;margin-top:4px;position:relative;flex-wrap:wrap}
+.ch-fila:hover .ch-acc,.ch-acc[data-abierto=true]{display:flex}
+.ch-acc>button{border:none;background:#fff;border:1px solid var(--as-line);width:32px;height:32px;border-radius:10px;cursor:pointer;color:var(--as-ink2);display:inline-flex;align-items:center;justify-content:center}
+.ch-acc>button:hover{background:#f3f4f7;color:var(--as-ink)}
+.ch-pop{display:flex;gap:2px;background:#fff;border:1px solid var(--as-line);border-radius:14px;padding:3px;box-shadow:0 8px 24px #16213a22;margin-left:6px}
+.ch-pop button{font-size:19px;border:none;background:transparent;width:34px;height:34px;border-radius:10px;cursor:pointer;color:var(--as-ink2);display:inline-flex;align-items:center;justify-content:center}
+.ch-pop button:hover{background:var(--as-red-soft);color:var(--as-red)}
+.ch-conf{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--as-ink2);background:#fff;border:1px solid var(--as-line);border-radius:12px;padding:5px 10px;flex-wrap:wrap}
+.ch-conf button{border:none;background:none;font-weight:700;cursor:pointer;color:var(--as-red);font-size:12.5px}
+.ch-conf button:last-child{color:var(--as-ink2)}
+.ch-compo{background:#fff;border-top:1px solid var(--as-line);padding:12px 18px 10px}
+.ch-err{background:var(--as-red-soft);color:#8f0b20;border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:8px}
+.ch-ctx{display:flex;align-items:center;gap:10px;background:#f3f4f7;border-left:3px solid var(--as-red);border-radius:10px;padding:7px 10px;margin-bottom:8px;color:var(--as-ink2)}
+.ch-ctx span{flex:1;min-width:0;display:flex;flex-direction:column;font-size:12.5px}
+.ch-ctx em{font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-ctx button{border:none;background:none;cursor:pointer;color:var(--as-ink2);width:28px;height:28px;border-radius:8px}
+.ch-campo{display:flex;gap:10px;align-items:flex-end}
+.ch .ch-campo textarea{flex:1;resize:none;border-radius:16px!important;min-height:46px;max-height:140px;line-height:1.4;padding:11px 14px!important}
+.ch-enviar{flex:none;width:46px;height:46px;border-radius:99px;border:none;background:var(--as-red);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:transform .12s,background .15s}
+.ch-enviar:hover:not(:disabled){background:#a30d26}
+.ch-enviar:active:not(:disabled){transform:scale(.94)}
+.ch-enviar:disabled{background:#d9dbe2;cursor:not-allowed}
+.ch-pie{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--as-ink3);margin-top:8px}
+.ch-nada{margin:auto;text-align:center;max-width:340px;padding:24px;color:var(--as-ink2)}
+.ch-nada h2{font-size:18px;font-weight:800;margin:14px 0 6px;color:var(--as-ink)}
+.ch-nada p{font-size:14px;line-height:1.5}
+.ch-nada-ico{display:inline-flex;width:68px;height:68px;border-radius:99px;background:#fff;border:1px solid var(--as-line);align-items:center;justify-content:center;color:var(--as-navy)}
+.ch-nada-chico{margin:40px auto}
+.ch button:focus-visible,.ch textarea:focus-visible{outline:3px solid #c8102e55;outline-offset:2px}
+@keyframes chpop{0%{transform:scale(.6)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
+@keyframes chcae{0%{transform:translateY(-20px) rotate(0);opacity:1}100%{transform:translateY(80vh) rotate(540deg);opacity:0}}
+.ch-hilo{position:relative}
+.ch-confeti{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:5}
+.ch-confeti span{position:absolute;top:-10px;width:9px;height:14px;border-radius:2px;animation:chcae linear forwards}
+.ch-burbuja.grande{background:transparent!important;border-color:transparent!important;box-shadow:none;font-size:44px;line-height:1.1;padding:2px 4px;color:inherit!important}
+.ch-burbuja.grande .ch-texto{font-size:44px;line-height:1.1}
+.ch-burbuja.grande .ch-meta{color:var(--as-ink3)!important}
+.ch-emoji{flex:none;width:46px;height:46px;border-radius:99px;border:1.5px solid var(--as-line);background:#fff;color:var(--as-ink2);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.ch-emoji:hover,.ch-emoji.on{background:#fff4d6;border-color:#f5c44a;color:#a86a00}
+.ch-picker{border:1px solid var(--as-line);border-radius:16px;margin-bottom:10px;background:#fff;box-shadow:0 8px 28px #16213a1f;overflow:hidden}
+.ch-cats{display:flex;gap:2px;padding:6px;border-bottom:1px solid var(--as-line);overflow-x:auto}
+.ch-cats button{border:none;background:transparent;font-size:20px;width:40px;height:36px;border-radius:10px;cursor:pointer;flex:none}
+.ch-cats button.on{background:#fff4d6}
+.ch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:2px;padding:8px;max-height:190px;overflow-y:auto}
+.ch-grid button{border:none;background:transparent;font-size:24px;height:40px;border-radius:10px;cursor:pointer;transition:transform .1s}
+.ch-grid button:hover{background:#f3f4f7;transform:scale(1.25)}
+.ch-rapidas{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px;scrollbar-width:none}
+.ch-rapidas button{flex:none;border:1.5px solid var(--as-line);background:#fff;border-radius:99px;padding:7px 13px;font-size:13px;font-weight:600;color:var(--as-ink2);cursor:pointer;transition:transform .12s,background .15s}
+.ch-rapidas button:hover{background:#fff4d6;border-color:#f5c44a;transform:translateY(-1px)}
+@media (max-width:820px){
+  .ch{grid-template-columns:1fr;height:calc(100dvh - 92px);border-radius:18px}
+  .ch[data-vista=lista] .ch-hilo{display:none}
+  .ch[data-vista=hilo] .ch-lista{display:none}
+  .ch-atras{display:inline-flex}
+  .ch-msgs{padding:14px 12px 6px}
+  .ch-col{max-width:84%}
+  .ch-compo{padding:10px 12px 8px}
+  .ch-cab-hilo{padding:10px 12px}
+}
+@media (prefers-reduced-motion:reduce){.ch *{transition:none!important}}
+`;
