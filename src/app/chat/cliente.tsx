@@ -325,11 +325,30 @@ function Hilo({ conv, lectura, yo, onAtras, onCambio }: { conv: Conv; lectura: b
     } catch (e: any) { setError(e?.message ?? "No se pudo enviar el GIF"); }
   }
 
-  function añadirArchivos(lista: FileList | File[] | null) {
+  /** Reduce las fotos (máx. 1600 px, JPEG) para ahorrar espacio en el servidor. Los GIF y PDF no se tocan. */
+  async function comprimir(f: File): Promise<File> {
+    if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 200 * 1024) return f;
+    try {
+      const bmp = await createImageBitmap(f);
+      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      const g = c.getContext("2d"); if (!g) return f;
+      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+      const blob: Blob | null = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+      if (!blob || blob.size >= f.size) return f;
+      return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+    } catch { return f; }
+  }
+
+  async function añadirArchivos(lista: FileList | File[] | null) {
     if (!lista) return;
-    const nuevos = [...lista].filter((f) => /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(f.type));
-    if (nuevos.length < [...lista].length) setError("Solo se admiten fotos (JPG, PNG, WebP, GIF) y PDF");
-    setArchivos((a) => [...a, ...nuevos].slice(0, 4));
+    const todos = [...lista];
+    const validos = todos.filter((f) => /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(f.type));
+    if (validos.length < todos.length) setError("Solo se admiten fotos (JPG, PNG, WebP, GIF) y PDF");
+    const listos = await Promise.all(validos.map(comprimir));
+    setArchivos((a) => [...a, ...listos].slice(0, 4));
     area.current?.focus();
   }
 
