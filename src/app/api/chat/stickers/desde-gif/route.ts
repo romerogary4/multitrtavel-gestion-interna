@@ -7,7 +7,7 @@ import { guardarSticker } from "@/lib/chat/archivos";
 // POST { url, nombre? } → guarda un GIF de Giphy como sticker en mi colección (el archivo se copia al servidor).
 export const POST = ruta({}, async ({ req, session }) => {
   const uid = session.user.id;
-  limitar(`chat-stk:${uid}`, 10, 60_000);
+  limitar(`chat-stk-gif:${uid}`, 30, 60_000);
   const { url, nombre } = await leerJson(req, z.object({ url: z.string().url().max(600), nombre: z.string().max(40).optional() }));
   if (!/^https:\/\/media\d*\.giphy\.com\//.test(url)) return fallo("Solo se pueden guardar GIFs de Giphy", 400);
   let archivo: File;

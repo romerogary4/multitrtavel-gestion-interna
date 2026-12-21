@@ -19,7 +19,7 @@ export const GET = ruta({}, async ({ session }) => {
 // POST multipart { nombre, archivo } → crea un sticker y lo guarda en mi colección.
 export const POST = ruta({}, async ({ req, session }) => {
   const uid = session.user.id;
-  limitar(`chat-stk:${uid}`, 10, 60_000);
+  limitar(`chat-stk:${uid}`, 60, 60_000); // permite subir un pack entero de una vez
   const fd = await req.formData();
   const nombre = String(fd.get("nombre") ?? "").trim().slice(0, 40);
   const archivo = fd.get("archivo");
