@@ -846,7 +846,9 @@ const CSS = `
 .ch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:2px;padding:8px;max-height:190px;overflow-y:auto}
 .ch-grid button{border:none;background:transparent;font-size:24px;height:40px;border-radius:10px;cursor:pointer;transition:transform .1s}
 .ch-grid button:hover{background:#f3f4f7;transform:scale(1.25)}
-.ch-rapidas{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px;scrollbar-width:none}
+.ch-rapidas{display:flex;flex-wrap:wrap;gap:6px;max-height:84px;overflow-y:auto;overscroll-behavior:contain;margin-bottom:10px;padding:2px 4px 2px 0;scrollbar-width:thin;scrollbar-color:#c9ccd6 transparent}
+.ch-rapidas::-webkit-scrollbar{width:6px}
+.ch-rapidas::-webkit-scrollbar-thumb{background:#c9ccd6;border-radius:99px}
 .ch-rapidas button{flex:none;border:1.5px solid var(--as-line);background:#fff;border-radius:99px;padding:7px 13px;font-size:13px;font-weight:600;color:var(--as-ink2);cursor:pointer;transition:transform .12s,background .15s}
 .ch-rapidas button:hover{background:#fff4d6;border-color:#f5c44a;transform:translateY(-1px)}
 @keyframes chentra{0%{opacity:0;transform:translateY(14px) scale(.96)}60%{transform:translateY(-2px) scale(1.01)}100%{opacity:1;transform:none}}
