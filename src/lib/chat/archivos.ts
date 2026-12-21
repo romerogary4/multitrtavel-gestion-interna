@@ -37,10 +37,10 @@ export async function leerAdjunto(ruta: string) {
   return readFile(path.join(carpetaChat(), ruta));
 }
 
-export const MAX_STICKER = 1024 * 1024;
+export const MAX_STICKER = 2 * 1024 * 1024;
 
 export async function guardarSticker(f: File) {
-  if (f.size > MAX_STICKER) throw new Error("El sticker pesa demasiado (máximo 1 MB)");
+  if (f.size > MAX_STICKER) throw new Error("El sticker pesa demasiado (máximo 2 MB)");
   const buf = Buffer.from(await f.arrayBuffer());
   const t = tipoChat(buf);
   if (!t || !t.mime.startsWith("image/")) throw new Error("El sticker debe ser una imagen (PNG, JPG, WebP o GIF)");
