@@ -36,7 +36,8 @@ const nextConfig: NextConfig = {
         ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
         : "script-src 'self' 'unsafe-inline'",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
+      // Giphy: solo las imágenes de sus servidores (chat interno)
+      "img-src 'self' data: blob: https://*.giphy.com",
       "font-src 'self'",
       "connect-src 'self'",
       "frame-ancestors 'none'",
