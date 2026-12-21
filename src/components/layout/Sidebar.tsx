@@ -38,6 +38,7 @@ export function Sidebar() {
   const { pendientes: tareasPendientes, vencidas: tareasVencidas } = useTareasBadge();
   const [chatNoLeidos, setChatNoLeidos] = useState(0);
   const [aviso, setAviso] = useState<{ id: string; convId: string; autor: string; texto: string; general: boolean } | null>(null);
+  const [resp, setResp] = useState({ texto: "", enviando: false, enviado: false, error: false, activo: false });
   const ultimoAviso = useRef<string | null | undefined>(undefined);
   const leerRef = useRef<() => void>(() => {});
   const enVivo = useChatEventos(() => leerRef.current());
@@ -66,11 +67,27 @@ export function Sidebar() {
     document.addEventListener("visibilitychange", v);
     return () => { vivo = false; clearInterval(t); document.removeEventListener("visibilitychange", v); };
   }, [pathname, enVivo]);
+  // El aviso se cierra solo a los 9 s, salvo que estés escribiendo la respuesta.
   useEffect(() => {
-    if (!aviso) return;
+    if (!aviso) { setResp({ texto: "", enviando: false, enviado: false, error: false, activo: false }); return; }
+    if (resp.activo || resp.texto || resp.enviando) return;
     const h = setTimeout(() => setAviso(null), 9000);
     return () => clearTimeout(h);
-  }, [aviso]);
+  }, [aviso, resp.activo, resp.texto, resp.enviando]);
+
+  async function responderAviso(texto: string) {
+    const t = texto.trim();
+    if (!aviso || !t || resp.enviando) return;
+    setResp((r) => ({ ...r, enviando: true, error: false }));
+    try {
+      const r = await fetch("/api/chat/mensajes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conv: aviso.convId, texto: t }) });
+      if (!r.ok) throw new Error();
+      fetch("/api/chat/leer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conv: aviso.convId }) }).catch(() => {});
+      setResp({ texto: "", enviando: false, enviado: true, error: false, activo: false });
+      setChatNoLeidos((n) => Math.max(0, n - 1));
+      setTimeout(() => setAviso(null), 1400);
+    } catch { setResp((r) => ({ ...r, enviando: false, error: true })); }
+  }
 
   // Cerrar sidebar al navegar en móvil
   useEffect(() => { setMobileOpen(false); }, [pathname]);
@@ -243,14 +260,34 @@ export function Sidebar() {
       {/* Aviso emergente de mensaje nuevo */}
       {aviso && !pathname.startsWith("/chat") && (
         <div className="chat-aviso" role="status" aria-live="polite">
-          <Link href={`/chat?c=${aviso.convId}`} onClick={() => setAviso(null)} className="chat-aviso-cuerpo">
-            <span className="chat-aviso-av" aria-hidden="true">{aviso.autor.trim().split(/\s+/).slice(0, 2).map(p => p[0]?.toUpperCase()).join("")}</span>
-            <span className="chat-aviso-txt">
-              <b>{aviso.autor}{aviso.general ? " · Equipo" : ""}</b>
-              <span>{aviso.texto}</span>
-            </span>
-          </Link>
-          <button className="chat-aviso-x" onClick={() => setAviso(null)} aria-label="Cerrar aviso">×</button>
+          <div className="chat-aviso-top">
+            <Link href={`/chat?c=${aviso.convId}`} onClick={() => setAviso(null)} className="chat-aviso-cuerpo">
+              <span className="chat-aviso-av" aria-hidden="true">{aviso.autor.trim().split(/\s+/).slice(0, 2).map(p => p[0]?.toUpperCase()).join("")}</span>
+              <span className="chat-aviso-txt">
+                <b>{aviso.autor}{aviso.general ? " · Equipo" : ""}</b>
+                <span>{aviso.texto}</span>
+              </span>
+            </Link>
+            <button className="chat-aviso-x" onClick={() => setAviso(null)} aria-label="Cerrar aviso">×</button>
+          </div>
+          {resp.enviado ? (
+            <p className="chat-aviso-ok">Enviado ✓</p>
+          ) : (
+            <div className="chat-aviso-resp">
+              <div className="chat-aviso-rap">
+                {["👍 Hecho", "🙏 Gracias", "👀 Lo miro ahora"].map((t) => (
+                  <button key={t} type="button" disabled={resp.enviando} onClick={() => responderAviso(t)}>{t}</button>
+                ))}
+              </div>
+              <form onSubmit={(e) => { e.preventDefault(); responderAviso(resp.texto); }} className="chat-aviso-form">
+                <input value={resp.texto} maxLength={4000} placeholder="Responder…" aria-label={`Responder a ${aviso.autor}`}
+                  onChange={(e) => setResp((r) => ({ ...r, texto: e.target.value }))}
+                  onFocus={() => setResp((r) => ({ ...r, activo: true }))} onBlur={() => setResp((r) => ({ ...r, activo: false }))} />
+                <button type="submit" disabled={!resp.texto.trim() || resp.enviando} aria-label="Enviar respuesta">➤</button>
+              </form>
+              {resp.error && <p className="chat-aviso-err" role="alert">No se pudo enviar. Inténtalo de nuevo.</p>}
+            </div>
+          )}
         </div>
       )}
       {/* Burbuja flotante del chat interno */}
@@ -265,7 +302,19 @@ export function Sidebar() {
         .chat-burbuja:hover{transform:scale(1.08) translateY(-2px);box-shadow:0 12px 30px #c8102e66,0 2px 8px #0003}
         .chat-burbuja:focus-visible{outline:3px solid #16213a;outline-offset:3px}
         .chat-burbuja-n{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:#16213a;color:#fff;font:700 12px/22px sans-serif;text-align:center;border:2px solid #fff}
-        .chat-aviso{position:fixed;right:22px;bottom:94px;z-index:91;width:min(340px,calc(100vw - 28px));background:#fff;border:1px solid #e6e8ee;border-radius:18px 18px 6px 18px;box-shadow:0 14px 36px #16213a2e;display:flex;align-items:stretch;animation:avisoSube .45s cubic-bezier(.2,.9,.3,1.3)}
+        .chat-aviso{position:fixed;right:22px;bottom:94px;z-index:91;width:min(340px,calc(100vw - 28px));background:#fff;border:1px solid #e6e8ee;border-radius:18px 18px 6px 18px;box-shadow:0 14px 36px #16213a2e;display:flex;flex-direction:column;overflow:hidden;animation:avisoSube .45s cubic-bezier(.2,.9,.3,1.3)}
+        .chat-aviso-top{display:flex;align-items:stretch}
+        .chat-aviso-resp{padding:0 12px 12px;display:flex;flex-direction:column;gap:8px}
+        .chat-aviso-rap{display:flex;gap:6px;flex-wrap:wrap}
+        .chat-aviso-rap button{border:1.5px solid #e6e8ee;background:#fff;border-radius:99px;padding:5px 11px;font-size:12.5px;font-weight:600;color:#5b6170;cursor:pointer;transition:background .15s,transform .12s}
+        .chat-aviso-rap button:hover:not(:disabled){background:#fff4d6;border-color:#f5c44a;transform:translateY(-1px)}
+        .chat-aviso-form{display:flex;gap:6px}
+        .chat-aviso-form input{flex:1;min-width:0;border:1.5px solid #e6e8ee;border-radius:99px;padding:8px 14px;font-size:13.5px;background:#f7f8fb}
+        .chat-aviso-form input:focus{outline:none;border-color:#c8102e;background:#fff}
+        .chat-aviso-form button{flex:none;width:36px;height:36px;border:none;border-radius:99px;background:#c8102e;color:#fff;cursor:pointer;font-size:14px}
+        .chat-aviso-form button:disabled{background:#d8dae2;cursor:default}
+        .chat-aviso-ok{padding:4px 14px 14px;font-weight:700;color:#138a5b;font-size:14px}
+        .chat-aviso-err{color:#9d0c24;font-size:12.5px}
         .chat-aviso-cuerpo{flex:1;min-width:0;display:flex;gap:11px;align-items:center;padding:12px 6px 12px 14px;text-decoration:none;color:#12141a}
         .chat-aviso-av{flex:none;width:40px;height:40px;border-radius:99px;background:#16213a;color:#fff;display:flex;align-items:center;justify-content:center;font:700 14px sans-serif}
         .chat-aviso-txt{min-width:0;display:flex;flex-direction:column;gap:2px;font-size:13.5px}
