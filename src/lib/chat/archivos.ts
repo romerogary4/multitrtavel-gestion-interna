@@ -36,3 +36,17 @@ export async function leerAdjunto(ruta: string) {
   if (!/^[0-9a-f-]{36}\.(pdf|jpg|png|webp|gif)$/.test(ruta)) throw new Error("Archivo no válido");
   return readFile(path.join(carpetaChat(), ruta));
 }
+
+export const MAX_STICKER = 1024 * 1024;
+
+export async function guardarSticker(f: File) {
+  if (f.size > MAX_STICKER) throw new Error("El sticker pesa demasiado (máximo 1 MB)");
+  const buf = Buffer.from(await f.arrayBuffer());
+  const t = tipoChat(buf);
+  if (!t || !t.mime.startsWith("image/")) throw new Error("El sticker debe ser una imagen (PNG, JPG, WebP o GIF)");
+  const dir = carpetaChat();
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const ruta = `${randomUUID()}.${t.ext}`;
+  await writeFile(path.join(dir, ruta), buf, { mode: 0o600 });
+  return { ruta, mime: t.mime };
+}

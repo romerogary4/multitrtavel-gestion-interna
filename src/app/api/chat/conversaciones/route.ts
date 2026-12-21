@@ -48,6 +48,7 @@ export const GET = ruta({}, async ({ session }) => {
   }
   return json({
     yo: uid,
+    admin: session.user.rol === "administrador",
     supervision,
     conversaciones: lista,
     equipo: (equipo.rows as any[]).filter((u) => u.id !== uid).map((u) => ({ id: u.id, nombre: u.nombre, rol: u.rol, image: u.image ?? null })),

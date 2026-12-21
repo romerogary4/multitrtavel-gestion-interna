@@ -113,3 +113,46 @@ DROP TRIGGER IF EXISTS chat_adjunto_no_borrar ON chat_adjunto;
 CREATE TRIGGER chat_adjunto_no_borrar BEFORE DELETE ON chat_adjunto FOR EACH ROW EXECUTE FUNCTION chat_no_borrar();
 DROP TRIGGER IF EXISTS chat_adjunto_no_modificar ON chat_adjunto;
 CREATE TRIGGER chat_adjunto_no_modificar BEFORE UPDATE ON chat_adjunto FOR EACH ROW EXECUTE FUNCTION chat_version_inmutable();
+
+-- ─── Fase 3: stickers y respuestas rápidas editables ─────────────────────────
+CREATE TABLE IF NOT EXISTS chat_sticker (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  nombre      text NOT NULL CHECK (char_length(nombre) BETWEEN 1 AND 40),
+  ruta        text NOT NULL,               -- archivo en la carpeta privada del chat
+  mime        text NOT NULL,
+  creado_por  text NOT NULL REFERENCES "user"(id),
+  activo      boolean NOT NULL DEFAULT true,   -- "ocultar" en vez de borrar
+  creado_en   timestamptz NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS chat_sticker_no_borrar ON chat_sticker;
+CREATE TRIGGER chat_sticker_no_borrar BEFORE DELETE ON chat_sticker FOR EACH ROW EXECUTE FUNCTION chat_no_borrar();
+
+ALTER TABLE chat_mensaje ADD COLUMN IF NOT EXISTS sticker_id uuid REFERENCES chat_sticker(id);
+
+CREATE TABLE IF NOT EXISTS chat_respuesta_rapida (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  texto       text NOT NULL CHECK (char_length(texto) BETWEEN 1 AND 80),
+  orden       integer NOT NULL DEFAULT 0,
+  activa      boolean NOT NULL DEFAULT true,   -- las quitadas se desactivan, no se borran
+  creada_en   timestamptz NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS chat_rapida_no_borrar ON chat_respuesta_rapida;
+CREATE TRIGGER chat_rapida_no_borrar BEFORE DELETE ON chat_respuesta_rapida FOR EACH ROW EXECUTE FUNCTION chat_no_borrar();
+
+INSERT INTO chat_respuesta_rapida (texto, orden)
+SELECT t.texto, t.orden FROM (VALUES
+  ('👍 Hecho', 1), ('✈️ ¡Venta cerrada!', 2), ('☕ ¿Café?', 3),
+  ('🙏 Gracias', 4), ('🎉 ¡Enhorabuena!', 5), ('👀 Lo miro ahora', 6)
+) AS t(texto, orden)
+WHERE NOT EXISTS (SELECT 1 FROM chat_respuesta_rapida);
+
+-- ─── Stickers personales: cada persona guarda los suyos (y los que le gusten de otros) ───
+CREATE TABLE IF NOT EXISTS chat_sticker_guardado (
+  user_id     text NOT NULL REFERENCES "user"(id),
+  sticker_id  uuid NOT NULL REFERENCES chat_sticker(id),
+  activo      boolean NOT NULL DEFAULT true,   -- "quitar" = desactivar, no borrar
+  guardado_en timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, sticker_id)
+);
+INSERT INTO chat_sticker_guardado (user_id, sticker_id)
+SELECT creado_por, id FROM chat_sticker ON CONFLICT DO NOTHING;

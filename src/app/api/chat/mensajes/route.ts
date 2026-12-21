@@ -20,7 +20,7 @@ export const GET = ruta({}, async ({ req, session, ip }) => {
   const filtroAntes = antes && !isNaN(Date.parse(antes)) ? sql`AND m.creado_en < ${antes}::timestamptz` : sql``;
 
   const r = await db.execute(sql`
-    SELECT m.id, m.autor_id, u.name AS autor, m.texto, m.responde_a, m.creado_en, m.editado_en, m.retirado_en, m.gif_url,
+    SELECT m.id, m.autor_id, u.name AS autor, m.texto, m.responde_a, m.creado_en, m.editado_en, m.retirado_en, m.gif_url, m.sticker_id,
            p.texto AS p_texto, p.retirado_en AS p_retirado, pu.name AS p_autor
     FROM chat_mensaje m
     JOIN "user" u ON u.id = m.autor_id
@@ -65,6 +65,7 @@ export const GET = ruta({}, async ({ req, session, ip }) => {
         id: m.id, autorId: m.autor_id, autor: m.autor,
         texto: retirado ? null : m.texto,
         gif: retirado ? null : m.gif_url ?? null,
+        sticker: retirado ? null : m.sticker_id ?? null,
         adjuntos: retirado ? [] : adjuntos.filter((a) => a.mensaje_id === m.id).map((a) => ({ id: a.id, nombre: a.nombre, mime: a.mime, bytes: a.bytes })),
         creadoEn: iso(m.creado_en), editadoEn: iso(m.editado_en), retirado,
         responde: m.responde_a ? { id: m.responde_a, autor: m.p_autor, texto: m.p_retirado ? null : m.p_texto } : null,
@@ -81,18 +82,19 @@ export const POST = ruta({}, async ({ req, session }) => {
   const b = await leerJson(req, z.object({
     conv: z.string().regex(UUID),
     texto: z.string().trim().max(4000).default(""),
+    stickerId: z.string().regex(UUID).nullish(),
     gifUrl: z.string().url().max(400).regex(/^https:\/\/media\d*\.giphy\.com\//).nullish(),
     respondeA: z.string().regex(UUID).nullish(),
   }));
-  if (!b.texto && !b.gifUrl) return fallo("Escribe un mensaje", 400);
+  if (!b.texto && !b.gifUrl && !b.stickerId) return fallo("Escribe un mensaje", 400);
   await conversacionDe(b.conv, uid);
   if (b.respondeA) {
     const ok = await db.execute(sql`SELECT 1 FROM chat_mensaje WHERE id = ${b.respondeA}::uuid AND conversacion_id = ${b.conv}::uuid`);
     if (!ok.rows.length) return fallo("El mensaje al que respondes no existe", 400);
   }
   const r = await db.execute(sql`
-    INSERT INTO chat_mensaje (conversacion_id, autor_id, texto, responde_a, gif_url)
-    VALUES (${b.conv}::uuid, ${uid}, ${b.texto}, ${b.respondeA ?? null}::uuid, ${b.gifUrl ?? null}) RETURNING id`);
+    INSERT INTO chat_mensaje (conversacion_id, autor_id, texto, responde_a, gif_url, sticker_id)
+    VALUES (${b.conv}::uuid, ${uid}, ${b.texto}, ${b.respondeA ?? null}::uuid, ${b.gifUrl ?? null}, ${b.stickerId ?? null}::uuid) RETURNING id`);
   // Quien escribe ya ha leído hasta aquí.
   await db.execute(sql`
     INSERT INTO chat_lectura (conversacion_id, user_id, leido_hasta) VALUES (${b.conv}::uuid, ${uid}, now())
