@@ -3,11 +3,11 @@
 import { enHorario, HORARIO_TEXTO } from "@/lib/horario";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderSVG } from "uqr";
-import { Coffee, LogIn, LogOut, Play, Smartphone, WifiOff } from "lucide-react";
+import { Coffee, LogIn, LogOut, Play, QrCode, Smartphone, WifiOff } from "lucide-react";
 import { api, Contenedor, ETIQUETA_EVENTO, rojo } from "../asistencia/_ui";
 
 type Estado = { ahora: string; ultimos: { id: string; tipo: string; hora: string; nombre: string }[] };
-const REFRESCO_QR_MS = 18_000;
+const QR_VIDA_MS = 85_000; // un poco menos que los 90 s del servidor
 const ICONO: Record<string, typeof LogIn> = { entrada: LogIn, salida: LogOut, pausa_inicio: Coffee, pausa_fin: Play };
 const COLOR: Record<string, string> = { entrada: "#138a5b", salida: "#c8102e", pausa_inicio: "#c47a0a", pausa_fin: "#138a5b" };
 
@@ -38,6 +38,11 @@ export function Kiosko() {
   const ultimoId = useRef<string | null>(null);
   const ultimoQr = useRef(0);
 
+  // Modo de bajo consumo: el QR solo se genera cuando alguien toca la pantalla, y dura 90 s.
+  const [qrActivo, setQrActivo] = useState(false);
+
+  const apagarQr = useCallback(() => { setQrActivo(false); setSvg(""); }, []);
+
   const nuevoQr = useCallback(async () => {
     if (!enHorario()) { setFuera(true); return; }
     setFuera(false);
@@ -46,63 +51,65 @@ export function Kiosko() {
       setNombre(r.nombre);
       setSvg(renderSVG(r.url, { ecc: "M", border: 1 }));
       ultimoQr.current = Date.now();
+      setQrActivo(true);
       setFase("activo"); setError(null); setSinRed(false);
     } catch (e: any) {
       if (e.status === 401) setFase("emparejar"); else setSinRed(true);
     }
   }, []);
 
-  // El QR cambia cada pocos segundos; cada token vale 30 s y un solo fichaje.
-  useEffect(() => {
-    nuevoQr();
-    const id = setInterval(nuevoQr, REFRESCO_QR_MS);
-    return () => clearInterval(id);
-  }, [nuevoQr]);
+  // Al abrir solo se comprueba que la tablet está emparejada (no se crea ningún QR).
+  const comprobar = useCallback(async () => {
+    try {
+      const e = await api<Estado>("/api/asistencia/kiosko/estado");
+      setUltimos(e.ultimos);
+      ultimoId.current = e.ultimos[0]?.id ?? "";
+      setFase("activo"); setSinRed(false);
+    } catch (e: any) {
+      if (e.status === 401) setFase("emparejar"); else { setSinRed(true); setFase((f) => (f === "cargando" ? "activo" : f)); }
+    }
+  }, []);
+  useEffect(() => { comprobar(); }, [comprobar]);
 
-  // Al desbloquear o volver a la pestaña, el navegador pudo haber dormido los temporizadores: se renueva el QR al instante.
-  useEffect(() => {
-    const volver = () => { if (!document.hidden) nuevoQr(); };
-    document.addEventListener("visibilitychange", volver);
-    window.addEventListener("focus", volver);
-    window.addEventListener("pageshow", volver);
-    window.addEventListener("online", volver);
-    return () => {
-      document.removeEventListener("visibilitychange", volver);
-      window.removeEventListener("focus", volver);
-      window.removeEventListener("pageshow", volver);
-      window.removeEventListener("online", volver);
-    };
-  }, [nuevoQr]);
-
-  // Reloj, cuenta atrás del QR y últimos fichajes. Si hay uno nuevo, se confirma en pantalla y se cambia el QR.
+  // Reloj y cuenta atrás. Al caducar, la pantalla vuelve sola a "Toca para fichar".
   useEffect(() => {
     if (fase !== "activo") return;
     const pinta = () => {
       setHora(new Date().toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }));
-      setVence(Math.max(0, Math.min(1, 1 - (Date.now() - ultimoQr.current) / REFRESCO_QR_MS)));
+      const resto = 1 - (Date.now() - ultimoQr.current) / QR_VIDA_MS;
+      setVence(Math.max(0, Math.min(1, resto)));
+      if (qrActivoRef.current && resto <= 0) apagarQr();
     };
     pinta();
     const reloj = setInterval(pinta, 500);
+    return () => clearInterval(reloj);
+  }, [fase, apagarQr]);
+  const qrActivoRef = useRef(false);
+  qrActivoRef.current = qrActivo;
+
+  // Mientras hay un QR a la vista, se vigila si alguien ficha (solo entonces se consulta al servidor).
+  useEffect(() => {
+    if (fase !== "activo" || !qrActivo) return;
     const sondeo = setInterval(async () => {
       if (document.hidden || !enHorario()) return;
       try {
         const e = await api<Estado>("/api/asistencia/kiosko/estado");
         setUltimos(e.ultimos);
         const primero = e.ultimos[0];
-        if (primero && ultimoId.current && primero.id !== ultimoId.current) {
+        if (primero && ultimoId.current !== null && primero.id !== ultimoId.current) {
+          ultimoId.current = primero.id;
           setAviso({ nombre: primero.nombre, tipo: primero.tipo, hora: primero.hora });
           setTimeout(() => setAviso(null), 5000);
-          nuevoQr();
+          apagarQr();
         }
-        ultimoId.current = primero?.id ?? ultimoId.current ?? "";
       } catch { /* se reintenta en el siguiente ciclo */ }
     }, 2500);
-    return () => { clearInterval(reloj); clearInterval(sondeo); };
-  }, [fase, nuevoQr]);
+    return () => clearInterval(sondeo);
+  }, [fase, qrActivo, apagarQr]);
 
   async function emparejar(ev: React.FormEvent) {
     ev.preventDefault(); setError(null);
-    try { await api("/api/asistencia/kiosko/emparejar", { method: "POST", json: { codigo } }); setCodigo(""); setFase("cargando"); nuevoQr(); }
+    try { await api("/api/asistencia/kiosko/emparejar", { method: "POST", json: { codigo } }); setCodigo(""); setFase("cargando"); comprobar(); }
     catch (e: any) { setError(e.message); }
   }
 
@@ -117,6 +124,9 @@ export function Kiosko() {
         .ki-dos{font:800 clamp(40px,8vmin,76px)/1 var(--font-inter),system-ui;color:var(--as-navy);padding:0 2px;animation:ki-parpadeo 2s steps(1) infinite}
         @keyframes ki-parpadeo{50%{opacity:.25}}
         .ki-marco{background:#fff;border-radius:34px;padding:clamp(16px,3vmin,28px);border:1px solid var(--as-line);box-shadow:0 30px 80px #12141a1a;position:relative}
+        .ki-toca{width:min(54vmin,430px);height:min(54vmin,430px);border:3px dashed #c8102e55;border-radius:22px;background:#fff7f8;color:#c8102e;display:flex;flex-direction:column;gap:18px;align-items:center;justify-content:center;font:800 clamp(20px,3.6vmin,32px)/1.1 var(--font-inter),system-ui,sans-serif;cursor:pointer;transition:transform .15s,background .15s}
+        .ki-toca:hover{background:#fdecee}
+        .ki-toca:active{transform:scale(.98)}
         .ki-esq{position:absolute;width:34px;height:34px;border:5px solid ${rojo};}
         .ki-esq.a{top:-8px;left:-8px;border-right:0;border-bottom:0;border-top-left-radius:20px}
         .ki-esq.b{top:-8px;right:-8px;border-left:0;border-bottom:0;border-top-right-radius:20px}
@@ -155,15 +165,24 @@ export function Kiosko() {
 
           <div className="ki-marco">
             <i className="ki-esq a" aria-hidden /><i className="ki-esq b" aria-hidden /><i className="ki-esq c" aria-hidden /><i className="ki-esq d" aria-hidden />
-            <div role="img" aria-label="Código QR para fichar" style={{ width: "min(54vmin, 430px)", height: "min(54vmin, 430px)" }} dangerouslySetInnerHTML={{ __html: svg.replace("<svg", '<svg style="width:100%;height:100%"') }} />
-            <div aria-hidden style={{ height: 4, background: "#eef0f4", borderRadius: 99, marginTop: 14, overflow: "hidden" }}>
-              <div style={{ width: `${vence * 100}%`, height: "100%", background: "#16213a", transition: "width .5s linear" }} />
-            </div>
+            {qrActivo ? (
+              <>
+                <div role="img" aria-label="Código QR para fichar" style={{ width: "min(54vmin, 430px)", height: "min(54vmin, 430px)" }} dangerouslySetInnerHTML={{ __html: svg.replace("<svg", '<svg style="width:100%;height:100%"') }} />
+                <div aria-hidden style={{ height: 4, background: "#eef0f4", borderRadius: 99, marginTop: 14, overflow: "hidden" }}>
+                  <div style={{ width: `${vence * 100}%`, height: "100%", background: "#16213a", transition: "width .5s linear" }} />
+                </div>
+              </>
+            ) : (
+              <button onClick={nuevoQr} className="ki-toca" aria-label="Tocar para generar el código QR y fichar">
+                <QrCode size={64} aria-hidden />
+                <span>Toca aquí para fichar</span>
+              </button>
+            )}
           </div>
 
           <div style={{ textAlign: "center" }}>
-            <p style={{ fontSize: "clamp(18px,3vmin,26px)", fontWeight: 700, letterSpacing: "-0.02em" }}>Escanea con la cámara de tu móvil para fichar</p>
-            <p style={{ fontSize: "clamp(13px,2vmin,16px)", color: "var(--as-ink2)", marginTop: 4 }}>Entrada, pausas y salida: siempre aquí.</p>
+            <p style={{ fontSize: "clamp(18px,3vmin,26px)", fontWeight: 700, letterSpacing: "-0.02em" }}>{qrActivo ? "Escanea con la cámara de tu móvil para fichar" : "Toca la pantalla y escanea el código con tu móvil"}</p>
+            <p style={{ fontSize: "clamp(13px,2vmin,16px)", color: "var(--as-ink2)", marginTop: 4 }}>{qrActivo ? "El código caduca en 1 minuto y medio. Si caduca, vuelve a tocar la pantalla." : "Entrada, pausas y salida: siempre aquí."}</p>
           </div>
 
           {ultimos.length > 0 && (

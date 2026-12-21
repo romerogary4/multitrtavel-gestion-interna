@@ -39,7 +39,7 @@ export const POST = ruta({}, async ({ req, session, ip }) => {
   const ua = req.headers.get("user-agent");
   const fila = await db.transaction(async (tx) => {
     const t = await consumirTokenQr(tx, c.token, u);
-    if (!t) throw new ErrorAsistencia("token_invalido", "Este QR ya se usó o ha caducado. Escanea el nuevo.");
+    if (!t) throw new ErrorAsistencia("token_invalido", "Este QR ya se usó o ha caducado. Toca la pantalla de la tablet para generar uno nuevo y vuelve a escanear.");
     const { dispositivoId } = await verificarFichaje(tx, u, hashToken(c.token), c.respuesta);
     return registrarFichajeTx(tx, {
       userId: u, tipo: c.accion, tipoPausaId: c.accion === "pausa_inicio" ? c.tipoPausaId : null,

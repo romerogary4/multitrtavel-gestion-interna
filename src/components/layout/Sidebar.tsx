@@ -9,6 +9,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { NotificationBell } from "@/components/ui/NotificationBell";
 import { TodoPanel, useTareasBadge } from "@/components/ui/TodoPanel";
 import { enHorario } from "@/lib/horario";
+import { useChatEventos } from "@/app/chat/eventos";
 
 const navItems = [
   { href: "/dashboard", label: "Dashboard", emoji: "🏠", adminOnly: false, agenteVisible: true },
@@ -38,6 +39,8 @@ export function Sidebar() {
   const [chatNoLeidos, setChatNoLeidos] = useState(0);
   const [aviso, setAviso] = useState<{ id: string; convId: string; autor: string; texto: string; general: boolean } | null>(null);
   const ultimoAviso = useRef<string | null | undefined>(undefined);
+  const leerRef = useRef<() => void>(() => {});
+  const enVivo = useChatEventos(() => leerRef.current());
   useEffect(() => {
     let vivo = true;
     const leer = () => {
@@ -55,10 +58,14 @@ export function Sidebar() {
           }
         }).catch(() => {});
     };
+    leerRef.current = leer;
     leer();
-    const t = setInterval(leer, 10000);
-    return () => { vivo = false; clearInterval(t); };
-  }, [pathname]);
+    // Con la conexión en vivo basta un repaso cada 5 minutos; sin ella, cada 15 segundos.
+    const t = setInterval(leer, enVivo ? 300_000 : 15_000);
+    const v = () => { if (!document.hidden) leer(); };
+    document.addEventListener("visibilitychange", v);
+    return () => { vivo = false; clearInterval(t); document.removeEventListener("visibilitychange", v); };
+  }, [pathname, enVivo]);
   useEffect(() => {
     if (!aviso) return;
     const h = setTimeout(() => setAviso(null), 9000);

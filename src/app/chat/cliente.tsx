@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Ban, Check, CheckCheck, Lock, MessageCircle, Pencil, Paperclip, Eye, FileText, Plus, Settings2, Sticker, ChevronUp, ChevronDown,  Reply, Search, Send, Smile, SmilePlus, Undo2, Users, X } from "lucide-react";
 import { Avatar, Contenedor, api } from "../asistencia/_ui";
 import { enHorario } from "@/lib/horario";
+import { useChatEventos } from "./eventos";
 
 type Conv = { id: string; tipo: "general" | "directo"; otroId: string | null; nombre: string; ultimoTexto: string | null; ultimoAutorYo: boolean; ultimoEn: string | null; noLeidos: number };
 type Persona = { id: string; nombre: string; rol: string; image: string | null };
@@ -70,13 +71,16 @@ export function Chat({ inicial = null }: { inicial?: string | null }) {
     catch (e: any) { setErrorLista(e?.message ?? "No se pudo cargar el chat"); }
   }, []);
 
+  const listaRef = useRef(cargarLista);
+  listaRef.current = cargarLista;
+  const enVivo = useChatEventos(() => listaRef.current());
   useEffect(() => {
     cargarLista();
-    const t = setInterval(() => { if (!document.hidden && enHorario()) cargarLista(); }, 8000);
+    const t = setInterval(() => { if (!document.hidden && enHorario()) cargarLista(); }, enVivo ? 300_000 : 8000);
     const v = () => { if (!document.hidden) cargarLista(); };
     document.addEventListener("visibilitychange", v);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", v); };
-  }, [cargarLista]);
+  }, [cargarLista, enVivo]);
 
   // Al abrir por primera vez en pantallas anchas, entra directo al canal general.
   useEffect(() => {
@@ -238,14 +242,17 @@ function Hilo({ conv, lectura, admin, yo, onAtras, onCambio }: { conv: Conv; lec
     } catch (e: any) { setError(e?.message ?? "No se pudieron cargar los mensajes"); setCargado(true); }
   }, [conv.id, cargado]);
 
+  const cargarRef = useRef(cargar);
+  cargarRef.current = cargar;
+  const enVivo = useChatEventos((e) => { if (e.convId === conv.id) cargarRef.current(); });
   useEffect(() => {
     cargar();
-    const t = setInterval(() => { if (!document.hidden && enHorario()) cargar(); }, 4000);
+    const t = setInterval(() => { if (!document.hidden && enHorario()) cargar(); }, enVivo ? 300_000 : (lectura ? 8000 : 4000));
     const v = () => { if (!document.hidden) cargar(); };
     document.addEventListener("visibilitychange", v);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", v); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conv.id]);
+  }, [conv.id, enVivo]);
 
   useEffect(() => {
     if (lectura) return;

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { ruta, json, fallo, limitar } from "@/lib/asistencia/servidor";
 import { conversacionDe, idValido, UUID } from "@/lib/chat/servidor";
 import { guardarAdjunto, MAX_ADJUNTOS } from "@/lib/chat/archivos";
+import { avisarChat } from "@/lib/chat/eventos";
 
 // POST multipart: conv, texto?, respondeA?, archivo (hasta 4) → crea un mensaje con fotos o PDF.
 export const POST = ruta({}, async ({ req, session }) => {
@@ -32,5 +33,6 @@ export const POST = ruta({}, async ({ req, session }) => {
     await tx.execute(sql`INSERT INTO chat_lectura (conversacion_id, user_id, leido_hasta) VALUES (${conv}::uuid, ${uid}, now()) ON CONFLICT (conversacion_id, user_id) DO UPDATE SET leido_hasta = now()`);
     return mid;
   });
+  await avisarChat(conv);
   return json({ id }, 201);
 });

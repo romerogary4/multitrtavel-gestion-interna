@@ -8,7 +8,8 @@ import type { Ejecutor, Tx } from "./tipos";
  * fichaje. En base de datos solo se guarda el hash: aunque alguien leyese la tabla no podría
  * reconstruir un QR válido.
  */
-export const QR_TTL_MS = 30_000;
+// El QR solo aparece cuando alguien toca la tablet; dura lo bastante para escanear y verificar con el móvil.
+export const QR_TTL_MS = 90_000;
 
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 

@@ -20,7 +20,7 @@ export const POST = ruta({}, async ({ req, session, ip }) => {
   if (!perfil.ficha) throw new ErrorAsistencia("datos_invalidos", "Tu perfil no tiene control de jornada activado");
 
   const t = await mirarTokenQr(db, token);
-  if (!t) throw new ErrorAsistencia("token_invalido", "Este QR ha caducado. Escanea el que muestra la tablet ahora.");
+  if (!t) throw new ErrorAsistencia("token_invalido", "Este QR ha caducado. Toca la pantalla de la tablet para generar uno nuevo y vuelve a escanear.");
 
   const opciones = await opcionesFichaje(db, u, hashToken(token));
   const [ultimo] = await db.select({ tipo: asistenciaFichaje.tipo }).from(asistenciaFichaje).where(eq(asistenciaFichaje.userId, u))

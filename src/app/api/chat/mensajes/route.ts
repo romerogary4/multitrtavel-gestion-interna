@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { ruta, json, fallo, leerJson, limitar } from "@/lib/asistencia/servidor";
 import { esSupervisor, conversacionDe, idValido, iso, UUID } from "@/lib/chat/servidor";
 import { auditar } from "@/lib/asistencia/auditoria";
+import { avisarChat } from "@/lib/chat/eventos";
 
 const LIMITE = 60;
 
@@ -99,5 +100,6 @@ export const POST = ruta({}, async ({ req, session }) => {
   await db.execute(sql`
     INSERT INTO chat_lectura (conversacion_id, user_id, leido_hasta) VALUES (${b.conv}::uuid, ${uid}, now())
     ON CONFLICT (conversacion_id, user_id) DO UPDATE SET leido_hasta = now()`);
+  await avisarChat(b.conv);
   return json({ id: (r.rows[0] as any).id }, 201);
 });
